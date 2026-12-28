@@ -170,34 +170,96 @@ const pylonMat = new THREE.MeshStandardMaterial({
 const laserBeamMat = new THREE.MeshStandardMaterial({
   color: 0xff1e56,
   emissive: 0xff1e56,
-  emissiveIntensity: 3.4,
+  emissiveIntensity: 4.2,
   roughness: 0.1,
 });
 
+const laserCoreMat = new THREE.MeshBasicMaterial({
+  color: 0xffd6e2,
+  transparent: true,
+  opacity: 0.9,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+});
+
+const hazardStripeMat = new THREE.MeshBasicMaterial({
+  color: 0xffb020,
+  transparent: true,
+  opacity: 0.95,
+});
+
+const hazardDarkMat = new THREE.MeshBasicMaterial({ color: 0x14060c });
+
+/**
+ * Lethal laser gate. Designed to read instantly against the decorative overhead
+ * arches: thick saturated red beams with a hot core, amber hazard-striped
+ * pylons, a striped top warning bar and diagonal X-braces kept inside the
+ * blocked width so the safe lane never looks obstructed.
+ */
 export function createLaserGateMesh(width: number): THREE.Group {
   const g = new THREE.Group();
   const half = width * 0.5;
 
   for (const side of [-1, 1]) {
-    const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.34, 2.2, 0.48), pylonMat);
-    pylon.position.set(side * half, 1.1, 0);
+    const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.46, 2.7, 0.56), pylonMat);
+    pylon.position.set(side * half, 1.35, 0);
     g.add(pylon);
 
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.18, 0.52), laserBeamMat);
-    cap.position.set(side * half, 2.22, 0);
+    // Hazard stripes wrapped on the pylon face
+    for (let i = 0; i < 4; i++) {
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.2, 0.6), i % 2 === 0 ? hazardStripeMat : hazardDarkMat);
+      stripe.position.set(side * half, 0.35 + i * 0.55, 0);
+      stripe.rotation.z = side * 0.5;
+      g.add(stripe);
+    }
+
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.24, 0.62), laserBeamMat);
+    cap.position.set(side * half, 2.78, 0);
     g.add(cap);
+
+    // Vertical warning beacon above each pylon
+    const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.9, 0.18), hazardStripeMat);
+    beacon.position.set(side * half, 3.3, 0);
+    g.add(beacon);
   }
 
-  for (const y of [0.55, 1.15, 1.75]) {
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, width, 8), laserBeamMat);
+  // Top warning bar with alternating hazard blocks
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(width + 0.5, 0.26, 0.3), hazardDarkMat);
+  bar.position.set(0, 2.62, -0.05);
+  g.add(bar);
+  const blocks = Math.max(2, Math.floor(width / 0.7));
+  for (let i = 0; i < blocks; i++) {
+    if (i % 2 === 1) continue;
+    const blk = new THREE.Mesh(new THREE.BoxGeometry(width / blocks * 0.9, 0.2, 0.34), hazardStripeMat);
+    blk.position.set(-width * 0.5 + (i + 0.5) * (width / blocks), 2.62, -0.05);
+    g.add(blk);
+  }
+
+  // Thick laser beams + hot core
+  for (const y of [0.5, 1.15, 1.8]) {
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, width, 8), laserBeamMat);
     beam.rotation.z = Math.PI / 2;
     beam.position.set(0, y, 0);
     g.add(beam);
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, width, 6), laserCoreMat);
+    core.rotation.z = Math.PI / 2;
+    core.position.set(0, y, 0.02);
+    g.add(core);
+  }
+
+  // Diagonal X-braces between the lower and upper beams
+  const inner = Math.max(0.4, width - 0.5);
+  const diagLen = Math.hypot(inner, 1.3);
+  const diagAngle = Math.atan2(1.3, inner);
+  for (const dir of [-1, 1]) {
+    const brace = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, diagLen, 6), laserBeamMat);
+    brace.rotation.z = Math.PI / 2 - dir * diagAngle;
+    brace.position.set(0, 1.15, -0.02);
+    g.add(brace);
   }
 
   return g;
 }
-
 
 const rampBodyMat = new THREE.MeshStandardMaterial({
   color: 0x0b1630,

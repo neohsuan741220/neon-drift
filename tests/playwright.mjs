@@ -204,7 +204,7 @@ async function run() {
     // If local full E2E, steer into traffic to verify Garage / Summary screen & Race Again
     if (!TARGET_URL) {
       let reachedGameOver = false;
-      for (let step = 0; step < 90; step++) {
+      for (let step = 0; step < 240; step++) {
         const s = await page.evaluate(() => window.__NEON_DRIFT__.getSnapshot());
         if (s.phase === 'gameover') {
           reachedGameOver = true;
@@ -234,7 +234,9 @@ async function run() {
       if (upgradeCards !== 4) throw new Error(`Expected 4 upgrade cards, got ${upgradeCards}`);
 
       await page.click('#btn-race-again');
-      await page.waitForTimeout(250);
+      // With the SDK enabled in the 'local' environment, Race Again may show a midgame ad
+      // (run >= 2, 120 s cooldown) before the next run begins; wait for it to finish.
+      await page.waitForFunction(() => window.__NEON_DRIFT__.getSnapshot().phase === 'playing', null, { timeout: 15000 }).catch(() => {});
       const restarted = await page.evaluate(() => window.__NEON_DRIFT__.getSnapshot().phase);
       if (restarted !== 'playing') throw new Error('Race Again did not restart gameplay');
     }

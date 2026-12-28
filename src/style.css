@@ -1003,3 +1003,115 @@ body,
   .sector-banner { top: 94px; padding: 6px 12px 7px; }
   .curve-indicator { top: 158px; font-size: 0.74rem; }
 }
+
+/* === v4.1 HUD layout fixes: flow-based top stack (missions + center banners) === */
+.hud > .hud-top,
+.hud > .mission-hud,
+.hud > .hud-center-stack {
+  position: relative;
+  flex: 0 0 auto;
+}
+.hud > .mission-hud {
+  top: auto;
+  left: auto;
+  right: auto;
+  margin-top: 6px;
+  max-width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+.mission-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(6, 8, 22, 0.66);
+  border: 1px solid rgba(160, 190, 230, 0.28);
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mission-pill.done {
+  color: #7dffc4;
+  border-color: rgba(0, 255, 157, 0.45);
+}
+.hud-center-stack {
+  align-self: center;
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: min(460px, 100%);
+  pointer-events: none;
+  z-index: 6;
+}
+.hud-center-stack > .sector-banner,
+.hud-center-stack > .curve-indicator,
+.hud-center-stack > .hud-danger {
+  position: relative;
+  top: auto;
+  left: auto;
+  transform: none;
+}
+.hud-center-stack > .curve-indicator {
+  animation-name: curvePulseFlow;
+}
+@keyframes curvePulseFlow {
+  from { opacity: 0.72; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1.03); }
+}
+.hud-center-stack > .callout-layer {
+  position: relative;
+  top: auto;
+  left: auto;
+  transform: none;
+  margin-top: 10px;
+}
+.v4-stats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.v4-stats.hidden { display: none; }
+.v4-stat-pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 240, 255, 0.45);
+  background: rgba(8, 14, 34, 0.7);
+  color: #d8e4ef;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.v4-stat-pill b { color: #00f0ff; font-weight: 900; }
+
+@media (max-width: 560px) {
+  .hud > .mission-hud {
+    top: auto;
+    left: auto;
+    right: auto;
+    margin-top: 6px;
+    max-width: 100%;
+    white-space: normal;
+    overflow: visible;
+  }
+  .mission-pill { font-size: 10.5px; padding: 2px 7px; }
+  .hud-center-stack { margin-top: 8px; gap: 5px; }
+  .hud-center-stack > .sector-banner { min-width: 0; width: min(340px, 100%); }
+  .hud-center-stack > .callout-layer { margin-top: 14px; }
+  .callout-badge { font-size: 14px; }
+}
+@media (max-width: 560px) {
+  .hud-left .sub-row { flex-wrap: nowrap; white-space: nowrap; }
+  .hud-left .sub-stat, .hud-left .zone-pill { white-space: nowrap; }
+  .hud-left .zone-pill { font-size: 10px; }
+  .sector-banner-sub { white-space: normal; }
+}

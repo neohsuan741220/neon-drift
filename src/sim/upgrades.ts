@@ -14,28 +14,28 @@ export const UPGRADE_SPECS: readonly UpgradeSpec[] = [
     name: 'TURBO ENGINE',
     shortDesc: '+Top Speed & Score Rate',
     maxLevel: 5,
-    costs: [120, 260, 480, 820],
+    costs: [160, 350, 650, 1100],
   },
   {
     key: 'chassis',
     name: 'DRIFT CHASSIS',
     shortDesc: '+Handling & Drift Nitro',
     maxLevel: 5,
-    costs: [110, 240, 440, 760],
+    costs: [150, 320, 600, 1020],
   },
   {
     key: 'nitro',
     name: 'NITRO CORE',
     shortDesc: '+Tank Size & Overdrive',
     maxLevel: 5,
-    costs: [130, 280, 500, 850],
+    costs: [170, 380, 680, 1150],
   },
   {
     key: 'shield',
     name: 'AEGIS SHIELD',
     shortDesc: '+Shields & Orb Magnet',
     maxLevel: 5,
-    costs: [150, 320, 580, 960],
+    costs: [200, 430, 780, 1300],
   },
 ];
 
@@ -88,8 +88,8 @@ export function computeDerivedStats(levels: UpgradeLevels, carId: CarId = 'apex'
 
 export const CAR_PROFILES = {
   apex: { name: 'Apex GT', cost: 0, speed: 1, handling: 1, charge: 1, tank: 0, shields: 0, color: 0x4099c9, description: 'Balanced speed and handling' },
-  razor: { name: 'Razor X', cost: 650, speed: 0.96, handling: 1.3, charge: 1.3, tank: -10, shields: 0, color: 0xba4a95, description: '30% quicker handling and drift charge · 4% lower speed · smaller tank' },
-  titan: { name: 'Titan V8', cost: 950, speed: 0.93, handling: 0.8, charge: 0.9, tank: 25, shields: 1, color: 0xba7437, description: '+1 shield · +25 tank · 20% slower handling · 7% lower speed' },
+  razor: { name: 'Razor X', cost: 1200, speed: 0.96, handling: 1.3, charge: 1.3, tank: -10, shields: 0, color: 0xba4a95, description: '30% quicker handling and drift charge · 4% lower speed · smaller tank' },
+  titan: { name: 'Titan V8', cost: 2400, speed: 0.93, handling: 0.8, charge: 0.9, tank: 25, shields: 1, color: 0xba7437, description: '+1 shield · +25 tank · 20% slower handling · 7% lower speed' },
 } satisfies Record<CarId, { name: string; cost: number; speed: number; handling: number; charge: number; tank: number; shields: number; color: number; description: string }>;
 
 export function nitroThresholdPercent(capacity: number): number {

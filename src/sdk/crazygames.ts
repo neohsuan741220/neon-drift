@@ -90,7 +90,9 @@ export class CrazyGamesSDKWrapper {
   public isAvailable(): boolean {
     const sdk = this.resolveSdk();
     if (!sdk) return false;
-    if (sdk.environment && sdk.environment !== 'crazygames') return false;
+    // 'crazygames' (portal) and 'local' (localhost / CrazyGames QA tool) are both usable;
+    // only an explicitly disabled SDK is treated as unavailable.
+    if (sdk.environment === 'disabled') return false;
     return true;
   }
 

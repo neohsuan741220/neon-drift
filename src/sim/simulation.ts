@@ -63,6 +63,8 @@ export class NeonDriftSim {
   private waveCount = 0;
   private corridorLane = 1;
   private wavesInGroup = 0;
+  private normalWavesSinceRamp = 0;
+  private curveSeed: number | undefined;
   private driftReleaseTimer = 0;
   private nitroWarned = false;
   private timeSinceNitroEnd = Infinity;
@@ -225,6 +227,7 @@ export class NeonDriftSim {
     this.pendingDistanceCredits = 0;
     this.corridorLane = 1;
     this.wavesInGroup = 0;
+    this.normalWavesSinceRamp = 0;
     this.curvature = 0;
     this.targetCurvature = 0;
     this.upcomingCurve = 0;
@@ -237,6 +240,11 @@ export class NeonDriftSim {
     this.passClearances.clear();
     if (seed !== undefined) {
       this.rng = new DeterministicRng(seed);
+      // Explicit seed: deterministic RNG + seed-varied curve schedule (>400 m).
+      this.curveSeed = seed >>> 0;
+    } else {
+      // No seed (legacy/unit-test path): keep canonical curve schedule.
+      this.curveSeed = undefined;
     }
     this.accumulator = 0;
     this.nextEntityId = 1;
@@ -352,9 +360,9 @@ export class NeonDriftSim {
       this.targetCurvature = Math.sin(this.sectorEventElapsed * 0.85) * 0.88;
       this.upcomingCurve = this.targetCurvature > 0.25 ? 1 : this.targetCurvature < -0.25 ? -1 : 0;
     } else {
-      const seg = sampleCurveSchedule(this.stats.distance);
+      const seg = sampleCurveSchedule(this.stats.distance, this.curveSeed);
       this.targetCurvature = seg.targetCurvature;
-      this.upcomingCurve = getUpcomingCurveWarning(this.stats.distance, p.speed, this.curvature);
+      this.upcomingCurve = getUpcomingCurveWarning(this.stats.distance, p.speed, this.curvature, this.curveSeed);
     }
     this.curvature += (this.targetCurvature - this.curvature) * Math.min(1, 1.35 * dt);
 
@@ -602,6 +610,9 @@ export class NeonDriftSim {
         const finished = this.sectorEvent;
         this.sectorEvent = null;
         this.sectorEventElapsed = 0;
+        // Schedule the next event relative to when this one ENDS, so high-speed
+        // runs always get >= SECTOR_EVENT_INTERVAL of normal highway in between.
+        this.nextSectorEventDist = Math.max(this.nextSectorEventDist, this.stats.distance + SECTOR_EVENT_INTERVAL);
         this.stats.sectorEventsSurvived += 1;
         const bonus = Math.round(750 * this.derived.scoreMultiplier);
         this.stats.score += bonus;
@@ -620,7 +631,6 @@ export class NeonDriftSim {
     if (this.stats.distance >= this.nextSectorEventDist) {
       const kind: SectorEventKind = this.sectorEventCount % 2 === 0 ? 'laser_gauntlet' : 'apex_rush';
       this.sectorEventCount += 1;
-      this.nextSectorEventDist += SECTOR_EVENT_INTERVAL;
       this.sectorEventElapsed = 0;
       const duration = 14;
       const title = kind === 'laser_gauntlet' ? 'LASER GAUNTLET' : 'APEX RUSH';
@@ -770,8 +780,11 @@ export class NeonDriftSim {
       return;
     }
 
-    // Neon Ramp + 3-lane blockade wave (every 4th wave after wave 2)
-    if (this.waveCount >= 3 && this.waveCount % 4 === 0) {
+    // Neon Ramp + 3-lane blockade wave (every 4th normal wave after wave 2).
+    // Counted with a dedicated counter so sector-event waves and corridor
+    // breathers (which return early above) can never starve the setpiece.
+    if (this.waveCount >= 3 && this.normalWavesSinceRamp >= 3) {
+      this.normalWavesSinceRamp = 0;
       for (const lane of otherLanes) {
         this.spawnTrafficCar(lane, spawnZ - 8);
       }
@@ -782,6 +795,7 @@ export class NeonDriftSim {
       this.spawnAerialOrbArc(rampCenterX, spawnZ + 16, spawnZ - 16, 5);
       return;
     }
+    this.normalWavesSinceRamp++;
 
     // Decide how many traffic cars in this wave (1 to 2, occasionally 3 at high difficulty)
     const roll = this.rng.next();

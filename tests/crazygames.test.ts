@@ -90,14 +90,14 @@ describe('CrazyGamesSDKWrapper', () => {
     expect(requestAd).toHaveBeenCalledTimes(2);
   });
 
-  it('treats non-portal SDK environments (disabled/local) as standalone fallback for ads', async () => {
+  it('treats the disabled SDK environment as standalone fallback, and allows local + crazygames', async () => {
     const requestAd = vi.fn();
     const disabledWrapper = new CrazyGamesSDKWrapper({ sdk: { environment: 'disabled', ad: { requestAd } } });
     expect(disabledWrapper.isAvailable()).toBe(false);
     expect(await disabledWrapper.requestMidgameAd(2)).toEqual({ shown: false, reason: 'sdk_unavailable' });
 
     const localWrapper = new CrazyGamesSDKWrapper({ sdk: { environment: 'local', ad: { requestAd } } });
-    expect(localWrapper.isAvailable()).toBe(false);
+    expect(localWrapper.isAvailable()).toBe(true);
 
     const portalWrapper = new CrazyGamesSDKWrapper({ sdk: { environment: 'crazygames', ad: { requestAd } } });
     expect(portalWrapper.isAvailable()).toBe(true);

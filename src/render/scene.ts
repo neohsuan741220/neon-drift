@@ -137,7 +137,7 @@ export class NeonSceneRenderer {
 
   public render(snap: SimSnapshot, dt: number): void {
     if (snap.time < this.previousTime || (snap.phase === 'playing' && (this.previousPhase === 'title' || this.previousPhase === 'gameover'))) {
-      for (const map of [this.trafficMeshes, this.orbMeshes, this.padMeshes, this.gateMeshes]) {
+      for (const map of [this.trafficMeshes, this.orbMeshes, this.padMeshes, this.gateMeshes, this.rampMeshes, this.gapMeshes]) {
         for (const mesh of map.values()) { this.scene.remove(mesh); disposeEntityGeometry(mesh); }
         map.clear();
       }
@@ -280,7 +280,7 @@ export class NeonSceneRenderer {
     }
 
     // Dynamic chase cam
-    const targetCamX = p.x * (isPortrait ? 0.12 : 0.5);
+    const targetCamX = p.x * (isPortrait ? 0.35 : 0.5);
     this.camX += (targetCamX - this.camX) * Math.min(1, dt * 9.5);
 
     const targetRoll = -p.roll * 0.48;
@@ -302,10 +302,23 @@ export class NeonSceneRenderer {
 
     const camY = (isPortrait ? 5.2 : 3.35) + p.y * 0.42;
     const camZ = (isPortrait ? 12.8 : 7.75) - (p.nitroActive ? 0.45 : 0) + (p.airborne ? 0.65 : 0);
-    const curveLookX = snap.curvature * 2.2;
+    let curveLookX = snap.curvature * 2.2;
+    let lookX: number;
+    if (isPortrait) {
+      // Keep curve look-ahead from swinging the narrow portrait view away from
+      // the outer lane the player is driving in.
+      curveLookX = Math.max(-1.8, Math.min(1.8, curveLookX * 0.6));
+      const nearEdge = Math.min(1, Math.max(0, (Math.abs(p.x) - 2.2) / 2.6));
+      if (nearEdge > 0 && Math.sign(curveLookX) !== Math.sign(p.x)) {
+        curveLookX *= 1 - 0.75 * nearEdge;
+      }
+      lookX = p.x * 0.3 + curveLookX;
+    } else {
+      lookX = p.x * 0.3 + curveLookX;
+    }
 
     this.camera.position.set(this.camX + sx, camY + sy, camZ);
-    this.camera.lookAt(p.x * (isPortrait ? 0.08 : 0.3) + curveLookX, 1.05 + p.y * 0.25, -24);
+    this.camera.lookAt(lookX, 1.05 + p.y * 0.25, -24);
     this.camera.rotation.z += this.camRoll;
   }
 
@@ -386,8 +399,17 @@ export class NeonSceneRenderer {
     for (const ramp of snap.ramps) {
       alive.add(ramp.id);
       let mesh = this.rampMeshes.get(ramp.id);
+      if (mesh && (mesh.userData.width !== ramp.width || mesh.userData.length !== ramp.length)) {
+        // Same id reused with different dimensions: rebuild instead of reusing stale geometry.
+        this.scene.remove(mesh);
+        disposeEntityGeometry(mesh);
+        this.rampMeshes.delete(ramp.id);
+        mesh = undefined;
+      }
       if (!mesh) {
         mesh = createRampMesh(ramp.width, ramp.length);
+        mesh.userData.width = ramp.width;
+        mesh.userData.length = ramp.length;
         this.scene.add(mesh);
         this.rampMeshes.set(ramp.id, mesh);
       }

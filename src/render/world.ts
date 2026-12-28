@@ -228,12 +228,12 @@ export function createWorldRig(): WorldRig {
   const archNeonMat = new THREE.MeshStandardMaterial({
     color: 0x00f0ff,
     emissive: 0x00f0ff,
-    emissiveIntensity: 0.32,
+    emissiveIntensity: 0.22,
   });
   const archAccentMat = new THREE.MeshStandardMaterial({
     color: 0xff2a85,
     emissive: 0xff2a85,
-    emissiveIntensity: 0.25,
+    emissiveIntensity: 0.18,
   });
 
   for (let i = 0; i < archCount; i++) {

@@ -61,6 +61,7 @@ const goBest = document.getElementById('go-best') as HTMLElement;
 const goDist = document.getElementById('go-dist') as HTMLElement;
 const goEarned = document.getElementById('go-earned') as HTMLElement;
 const goHighlights = document.getElementById('go-highlights') as HTMLElement;
+const goV4Stats = document.getElementById('go-v4-stats') as HTMLElement;
 const upgradeGrid = document.getElementById('upgrade-grid') as HTMLElement;
 
 let save: SaveData = loadSave();
@@ -220,6 +221,7 @@ function openGarage(): void {
   element('garage-kicker').textContent = 'BUILD YOUR NEXT RUN';
   element('run-summary').classList.add('hidden');
   goHighlights.classList.add('hidden');
+  goV4Stats.classList.add('hidden');
   rewardedActions.classList.add('hidden');
   element('death-cause').textContent = '';
   element('garage-missions').textContent = 'Three fresh missions await on your next run.';
@@ -258,7 +260,7 @@ function pushCallout(text: string, variant: 'default' | 'smash' | 'danger' | 'zo
   badge.className = `callout-badge ${variant === 'default' ? '' : variant}`.trim();
   badge.textContent = text;
   calloutLayer.appendChild(badge);
-  while (calloutLayer.children.length > 3) {
+  while (calloutLayer.children.length > 2) {
     calloutLayer.removeChild(calloutLayer.firstChild!);
   }
   window.setTimeout(() => {
@@ -351,6 +353,21 @@ function showGameOver(snap: SimSnapshot): void {
   goDist.textContent = `${Math.floor(snap.stats.distance).toLocaleString()} m`;
   goEarned.textContent = `+₵ ${snap.stats.creditsEarned.toLocaleString()}`;
   goHighlights.textContent = `Near Misses: ${snap.stats.nearMisses} · Smashes: ${snap.stats.smashes} · Max Combo: x${snap.stats.maxCombo}`;
+  goV4Stats.replaceChildren(
+    ...([
+      ['Apex Drifts', snap.stats.apexDrifts],
+      ['Overflies', snap.stats.overflies],
+      ['Sectors Cleared', snap.stats.sectorEventsSurvived],
+    ] as const).map(([label, value]) => {
+      const pill = document.createElement('span');
+      pill.className = 'v4-stat-pill';
+      const v = document.createElement('b');
+      v.textContent = String(value);
+      pill.append(v, document.createTextNode(` ${label}`));
+      return pill;
+    }),
+  );
+  goV4Stats.classList.remove('hidden');
 
   element('garage-kicker').textContent = 'RUN COMPLETE';
   element('run-summary').classList.remove('hidden');
@@ -364,6 +381,12 @@ function showGameOver(snap: SimSnapshot): void {
   renderUpgradeGrid();
   hudEl.classList.add('hidden');
   gameoverOverlay.classList.remove('hidden');
+}
+
+/** Fresh, non-deterministic seed per run (explicit seeds stay deterministic in tests). */
+function createRunSeed(runsStarted: number): number {
+  const entropy = (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
+  return (entropy ^ Math.imul(runsStarted + 1, 2654435761)) >>> 0;
 }
 
 function beginRunNow(): void {
@@ -382,7 +405,7 @@ function beginRunNow(): void {
   calloutLayer.innerHTML = '';
   sim.setUpgrades(save.upgrades);
   sim.setCar(save.selectedCar);
-  sim.startRun(undefined, save.runsStarted);
+  sim.startRun(createRunSeed(save.runsStarted), save.runsStarted);
   tutorialStartX = sim.getSnapshot().player.x;
   save = { ...save, runsStarted: save.runsStarted + 1 };
   writeSave(save);
@@ -529,7 +552,7 @@ function handleSimEvents(events: readonly SimEvent[], playerX: number): void {
     } else if (ev.type === 'gateBreach') {
       pushCallout(`GATE BREACH! +${ev.points}`, 'smash');
     } else if (ev.type === 'sectorEventStart') {
-      pushCallout(`SECTOR EVENT · ${ev.title}`, 'zone');
+      // The sector banner already announces the event; a duplicate callout only stacks text.
     } else if (ev.type === 'sectorEventComplete') {
       crazySDK.happytime();
       pushCallout(`SECTOR CLEARED! +${ev.bonus}`, 'smash');
@@ -553,9 +576,20 @@ function updateHud(snap: SimSnapshot): void {
   }
 
   element('combo-decay').style.width = `${(snap.comboTimer / COMBO_DURATION) * 100}%`;
-  missionHud.textContent = snap.missions
-    .map((m) => `${m.completed ? '✓' : '○'} ${m.label} ${Math.floor(m.progress)}/${m.target}`)
-    .join(' · ');
+  const missionKey = snap.missions
+    .map((m) => `${m.completed ? 1 : 0}:${Math.floor(m.progress)}`)
+    .join('|');
+  if (missionHud.dataset.key !== missionKey) {
+    missionHud.dataset.key = missionKey;
+    missionHud.replaceChildren(
+      ...snap.missions.map((m) => {
+        const pill = document.createElement('span');
+        pill.className = `mission-pill${m.completed ? ' done' : ''}`;
+        pill.textContent = `${m.completed ? '✓' : '○'} ${m.label} ${Math.floor(m.progress)}/${m.target}`;
+        return pill;
+      }),
+    );
+  }
 
   onboarding.classList.toggle('hidden', tutorialStep === 3);
   if (tutorialStep < 3) {
