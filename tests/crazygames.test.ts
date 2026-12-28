@@ -134,18 +134,28 @@ describe('CrazyGamesSDKWrapper', () => {
   });
 });
 
-describe('CrazyGamesSDKWrapper pre-init safety',
-  () => {
-    it('treats an SDK whose module getters throw before init as unavailable instead of throwing', () => {
-      const sdk = {
-        environment: 'local',
-        get ad(): never { throw { code: 'sdkNotInitialized' }; },
-        get game(): never { throw { code: 'sdkNotInitialized' }; },
-      };
-      const wrapper = new CrazyGamesSDKWrapper({ sdk: sdk as never });
-      expect(() => wrapper.isAvailable()).not.toThrow();
+describe('CrazyGamesSDKWrapper pre-init safety', () => {
+  it('does not touch SDK module getters before init settles (they throw and log console.error)', async () => {
+    let touched = 0;
+    let initialized = false;
+    const sdk = {
+      environment: 'crazygames',
+      init: async () => { initialized = true; },
+      get ad() { if (!initialized) touched++; return { requestAd: () => {} }; },
+      get game() { if (!initialized) touched++; return { gameplayStart: () => {} }; },
+    };
+    const wrapper = new CrazyGamesSDKWrapper();
+    vi.stubGlobal('window', { CrazyGames: { SDK: sdk } });
+    try {
       expect(wrapper.isAvailable()).toBe(false);
       expect(() => wrapper.gameplayStart()).not.toThrow();
       expect(wrapper.canRequestMidgameAd(3).allowed).toBe(false);
-    });
+      expect(touched).toBe(0);
+      await wrapper.init();
+      expect(initialized).toBe(true);
+      expect(wrapper.isAvailable()).toBe(true); // settled after init, portal environment
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
+});

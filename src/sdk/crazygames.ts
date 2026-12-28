@@ -52,6 +52,7 @@ export class CrazyGamesSDKWrapper {
   private readonly midgameCooldownMs: number;
   private readonly minRunForMidgame: number;
   private readonly explicitSdk?: CrazyGamesRawSDK | null;
+  private initSettled = false;
 
   constructor(options: CrazySDKOptions = {}) {
     this.explicitSdk = options.sdk;
@@ -60,7 +61,10 @@ export class CrazyGamesSDKWrapper {
     this.minRunForMidgame = options.minRunForMidgame ?? 2;
     if (options.sdk !== undefined) {
       this.sdk = options.sdk;
-    }
+    }    // Injected SDKs (tests) are ready immediately; the browser SDK becomes
+    // usable only after init() settles.
+    this.initSettled = options.sdk !== undefined;
+
   }
 
   private resolveSdk(): CrazyGamesRawSDK | null {
@@ -81,8 +85,10 @@ export class CrazyGamesSDKWrapper {
       if (typeof sdk.init === 'function') {
         await sdk.init();
       }
-      return true;
+      this.initSettled = true;
+      return this.isAvailable();
     } catch {
+      this.initSettled = false;
       return false;
     }
   }
@@ -90,14 +96,9 @@ export class CrazyGamesSDKWrapper {
   public isAvailable(): boolean {
     const sdk = this.resolveSdk();
     if (!sdk) return false;
-    // The v3 SDK throws "CrazySDK is not initialized yet" from its module getters
-    // until init() has resolved; treat that as unavailable instead of throwing.
-    try {
-      void sdk.ad;
-      void sdk.game;
-    } catch {
-      return false;
-    }
+    // Until the SDK script's init() resolves, its module getters throw AND log a
+    // console.error, so never touch them before initialisation has settled.
+    if (!this.initSettled) return false;
     // 'crazygames' (portal) and 'local' (localhost / CrazyGames QA tool) are both usable;
     // only an explicitly disabled SDK is treated as unavailable.
     if (sdk.environment === 'disabled') return false;
