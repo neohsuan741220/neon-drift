@@ -11,9 +11,9 @@
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2309071a'/%3E%3Cpath d='M14 44 L24 20 L40 20 L50 44 Z' fill='none' stroke='%2300f0ff' stroke-width='5'/%3E%3Crect x='20' y='34' width='24' height='5' rx='2' fill='%23ff2a85'/%3E%3C/svg%3E" />
     <title>NEON OVERDRIVE — 3D Drift & Nitro Arcade</title>
     <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js" defer></script>
-    <script type="module" crossorigin src="./assets/index-B_sp0YwF.js"></script>
+    <script type="module" crossorigin src="./assets/index-D8h3B3Nk.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/three-BNWp_dFH.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-B6draxDi.css">
+    <link rel="stylesheet" crossorigin href="./assets/index-D0yZCwO8.css">
   </head>
   <body>
     <div id="app">
@@ -50,21 +50,26 @@
           </div>
         </div>
 
-        <div id="mission-hud" class="mission-hud"></div>
-        <div id="hud-sector-event" class="sector-banner hidden" role="status" aria-live="polite">
-          <div id="sector-banner-title" class="sector-banner-title">SECTOR EVENT · LASER GAUNTLET</div>
-          <div id="sector-banner-sub" class="sector-banner-sub">THREAD THE GREEN GAP · OR SHATTER WITH NITRO</div>
-          <div class="sector-banner-track"><div id="sector-banner-fill" class="sector-banner-fill"></div></div>
-        </div>
-        <div id="hud-curve" class="curve-indicator hidden" aria-live="polite">◄ LEFT CURVE</div>
-        <div id="hud-danger" class="hud-danger hidden" role="status" aria-live="polite">
-          DANGER · 0 SHIELD — NEXT HIT FATAL
-        </div>
+        
+        
         <div id="onboarding" class="onboarding hidden">
           <span id="onboarding-cue" aria-live="polite"></span>
           <button id="btn-skip-tutorial" type="button" aria-label="Skip onboarding">SKIP</button>
         </div>
-        <div id="callout-layer" class="callout-layer" aria-live="polite"></div>
+
+        <div id="mission-hud" class="mission-hud"></div>
+        <div class="hud-center-stack">
+          <div id="hud-sector-event" class="sector-banner hidden" role="status" aria-live="polite">
+          <div id="sector-banner-title" class="sector-banner-title">SECTOR EVENT · LASER GAUNTLET</div>
+          <div id="sector-banner-sub" class="sector-banner-sub">THREAD THE GREEN GAP · OR SHATTER WITH NITRO</div>
+          <div class="sector-banner-track"><div id="sector-banner-fill" class="sector-banner-fill"></div></div>
+        </div>
+          <div id="hud-curve" class="curve-indicator hidden" aria-live="polite">◄ LEFT CURVE</div>
+          <div id="callout-layer" class="callout-layer" aria-live="polite"></div>
+          <div id="hud-danger" class="hud-danger hidden" role="status" aria-live="polite">
+          DANGER · 0 SHIELD — NEXT HIT FATAL
+        </div>
+        </div>
 
         <div class="hud-bottom">
           <div class="hud-panel speed-panel">
@@ -167,6 +172,7 @@
 
           <p id="death-cause" class="highlights-line"></p>
           <div class="highlights-line" id="go-highlights">Near Misses: 0 · Smashes: 0 · Max Combo: x1</div>
+          <div class="v4-stats hidden" id="go-v4-stats" aria-label="v4 run highlights"></div>
 
           <div id="rewarded-actions" class="rewarded-actions hidden">
             <button id="btn-revive-ad" class="reward-btn revive-btn hidden" type="button">1× FREE REVIVE (AD)</button>
