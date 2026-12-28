@@ -10,9 +10,10 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2309071a'/%3E%3Cpath d='M14 44 L24 20 L40 20 L50 44 Z' fill='none' stroke='%2300f0ff' stroke-width='5'/%3E%3Crect x='20' y='34' width='24' height='5' rx='2' fill='%23ff2a85'/%3E%3C/svg%3E" />
     <title>NEON OVERDRIVE — 3D Drift & Nitro Arcade</title>
-    <script type="module" crossorigin src="./assets/index-Nav5fouG.js"></script>
+    <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js" defer></script>
+    <script type="module" crossorigin src="./assets/index-DiL3m0r7.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/three-BNWp_dFH.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-PCqQyb9K.css">
+    <link rel="stylesheet" crossorigin href="./assets/index-BE1sfh9n.css">
   </head>
   <body>
     <div id="app">
@@ -44,12 +45,15 @@
             <div class="right-bottom-row">
               <span id="hud-credits" class="credits-pill">₵ 0</span>
               <button id="btn-pause" class="icon-btn" type="button" aria-label="Pause">Ⅱ</button>
-              <button id="btn-mute" class="icon-btn" type="button" aria-label="Toggle Mute">SFX ON</button>
+              <button id="btn-mute" class="icon-btn" type="button" aria-label="Toggle Mute">AUDIO ON</button>
             </div>
           </div>
         </div>
 
         <div id="mission-hud" class="mission-hud"></div>
+        <div id="hud-danger" class="hud-danger hidden" role="status" aria-live="polite">
+          DANGER · 0 SHIELD — NEXT HIT FATAL
+        </div>
         <div id="onboarding" class="onboarding hidden">
           <span id="onboarding-cue" aria-live="polite"></span>
           <button id="btn-skip-tutorial" type="button" aria-label="Skip onboarding">SKIP</button>
@@ -81,11 +85,19 @@
         </div>
       </div>
 
+      <!-- Resume / Revive Countdown -->
+      <div id="countdown-overlay" class="overlay countdown-overlay hidden" aria-live="assertive">
+        <div class="countdown-box">
+          <div class="countdown-label">GET READY</div>
+          <div id="countdown-num" class="countdown-num">3</div>
+        </div>
+      </div>
+
       <!-- Title Overlay (live 3D backdrop behind) -->
       <div id="title-overlay" class="overlay title-overlay">
         <div class="title-top-bar">
           <div id="title-best" class="best-pill hidden">BEST 0 · ₵ 0</div>
-          <button id="btn-title-mute" class="icon-btn" type="button">SFX ON</button>
+          <button id="btn-title-mute" class="icon-btn" type="button">AUDIO ON</button>
         </div>
 
         <div class="title-center">
@@ -103,13 +115,17 @@
       </div>
 
       <div id="pause-overlay" class="overlay pause-overlay hidden" role="dialog" aria-modal="true" aria-label="Paused">
-        <div class="pause-card"><h2>PAUSED</h2><p>Take a breath. Your run is waiting.</p>
+        <div class="pause-card">
+          <h2>PAUSED</h2>
+          <p>Take a breath. Your run is waiting.</p>
           <button id="btn-resume" class="cta-btn small" type="button">RESUME</button>
+          <button id="btn-pause-mute" class="icon-btn" type="button">AUDIO ON</button>
           <button id="btn-restart" class="icon-btn" type="button">RESTART</button>
           <button id="btn-pause-title" class="icon-btn" type="button">TITLE</button>
           <p>Restart or Title ends this run without banking earnings.</p>
         </div>
       </div>
+
       <!-- Garage / End-of-Run Overlay -->
       <div id="gameover-overlay" class="overlay gameover-overlay hidden">
         <div class="garage-card">
@@ -145,6 +161,11 @@
 
           <p id="death-cause" class="highlights-line"></p>
           <div class="highlights-line" id="go-highlights">Near Misses: 0 · Smashes: 0 · Max Combo: x1</div>
+
+          <div id="rewarded-actions" class="rewarded-actions hidden">
+            <button id="btn-revive-ad" class="reward-btn revive-btn hidden" type="button">1× FREE REVIVE (AD)</button>
+            <button id="btn-double-coins-ad" class="reward-btn coins-btn hidden" type="button">2× RUN COINS (AD)</button>
+          </div>
 
           <div id="garage-missions" class="garage-missions"></div>
           <div id="car-grid" class="car-grid"></div>
