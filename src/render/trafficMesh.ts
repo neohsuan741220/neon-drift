@@ -10,9 +10,9 @@ export const TRAFFIC_NEON_COLORS = [
 ] as const;
 
 const sharedBodyMat = new THREE.MeshStandardMaterial({
-  color: 0x1a1f33,
-  metalness: 0.78,
-  roughness: 0.28,
+  color: 0x647389,
+  metalness: 0.35,
+  roughness: 0.48,
 });
 
 const sharedGlassMat = new THREE.MeshStandardMaterial({
@@ -24,7 +24,7 @@ const sharedGlassMat = new THREE.MeshStandardMaterial({
 const sharedTailMat = new THREE.MeshStandardMaterial({
   color: 0xff2244,
   emissive: 0xff2244,
-  emissiveIntensity: 2.8,
+  emissiveIntensity: 4.2,
 });
 
 const sharedHeadMat = new THREE.MeshStandardMaterial({
@@ -38,7 +38,7 @@ const trimMats = TRAFFIC_NEON_COLORS.map(
     new THREE.MeshStandardMaterial({
       color: hex,
       emissive: hex,
-      emissiveIntensity: 2.1,
+      emissiveIntensity: 3.2,
       roughness: 0.15,
     })
 );
@@ -84,6 +84,18 @@ export function createTrafficCarMesh(archetype: TrafficArchetype, colorIndex: nu
   head.position.set(0, 0.25 + bodyH * 0.52, -bodyL * 0.5 - 0.02);
   g.add(head);
 
+  // Four dark wheels and bright rear corners make the hazard silhouette readable.
+  for (const side of [-1, 1]) {
+    for (const z of [-bodyL * 0.3, bodyL * 0.3]) {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.22, 10), sharedGlassMat);
+      wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(side * bodyW * 0.46, 0.32, z);
+      g.add(wheel);
+    }
+    const marker = new THREE.Mesh(new THREE.BoxGeometry(0.12, bodyH + cabinH * 0.6, 0.09), trimMat);
+    marker.position.set(side * bodyW * 0.46, 0.65, bodyL * 0.5 + 0.04);
+    g.add(marker);
+  }
   return g;
 }
 
@@ -118,14 +130,14 @@ export function createOrbMesh(): THREE.Group {
 const padBaseMat = new THREE.MeshStandardMaterial({
   color: 0x052e2b,
   emissive: 0x00ff9d,
-  emissiveIntensity: 1.6,
+  emissiveIntensity: 1.1,
   roughness: 0.2,
 });
 
 const padChevronMat = new THREE.MeshBasicMaterial({
   color: 0x99ffe0,
   transparent: true,
-  opacity: 0.92,
+  opacity: 0.72,
   blending: THREE.AdditiveBlending,
 });
 

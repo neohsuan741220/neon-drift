@@ -1,5 +1,5 @@
-import type { SaveData, UpgradeKey } from './sim/types';
-import { clampUpgradeLevel, getUpgradeCost } from './sim/upgrades';
+import type { CarId, SaveData, UpgradeKey } from './sim/types';
+import { CAR_PROFILES, clampUpgradeLevel, getUpgradeCost } from './sim/upgrades';
 
 const STORAGE_KEY = 'neon_overdrive_save_v1';
 
@@ -10,6 +10,10 @@ export interface StorageLike {
 
 export function createDefaultSave(): SaveData {
   return {
+    selectedCar: 'apex',
+    unlockedCars: ['apex'],
+    runsStarted: 0,
+    tutorialSeen: false,
     bestScore: 0,
     bestDistance: 0,
     credits: 0,
@@ -40,18 +44,28 @@ export function loadSave(storage: StorageLike | null = getDefaultStorage()): Sav
   try {
     const raw = storage.getItem(STORAGE_KEY);
     if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<SaveData>;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) return fallback;
+    const upgrades = isRecord(parsed.upgrades) ? parsed.upgrades : {};
+    const unlockedCars: CarId[] = ['apex'];
+    if (Array.isArray(parsed.unlockedCars)) {
+      for (const id of parsed.unlockedCars) if (isCarId(id) && !unlockedCars.includes(id)) unlockedCars.push(id);
+    }
     return {
-      bestScore: Math.max(0, Math.floor(Number(parsed.bestScore) || 0)),
-      bestDistance: Math.max(0, Math.floor(Number(parsed.bestDistance) || 0)),
-      credits: Math.max(0, Math.floor(Number(parsed.credits) || 0)),
+      selectedCar: isCarId(parsed.selectedCar) && unlockedCars.includes(parsed.selectedCar) ? parsed.selectedCar : 'apex',
+      unlockedCars,
+      runsStarted: safeNumber(parsed.runsStarted),
+      tutorialSeen: parsed.tutorialSeen === true,
+      bestScore: safeNumber(parsed.bestScore),
+      bestDistance: safeNumber(parsed.bestDistance),
+      credits: safeNumber(parsed.credits),
       upgrades: {
-        engine: clampUpgradeLevel(parsed.upgrades?.engine ?? 1),
-        chassis: clampUpgradeLevel(parsed.upgrades?.chassis ?? 1),
-        nitro: clampUpgradeLevel(parsed.upgrades?.nitro ?? 1),
-        shield: clampUpgradeLevel(parsed.upgrades?.shield ?? 1),
+        engine: clampUpgradeLevel(safeNumber(upgrades.engine)),
+        chassis: clampUpgradeLevel(safeNumber(upgrades.chassis)),
+        nitro: clampUpgradeLevel(safeNumber(upgrades.nitro)),
+        shield: clampUpgradeLevel(safeNumber(upgrades.shield)),
       },
-      muted: Boolean(parsed.muted),
+      muted: parsed.muted === true,
     };
   } catch {
     return fallback;
@@ -105,4 +119,23 @@ export function purchaseUpgrade(
   };
   writeSave(next, storage);
   return { save: next, purchased: true };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+function safeNumber(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+}
+export function isCarId(value: unknown): value is CarId {
+  return value === 'apex' || value === 'razor' || value === 'titan';
+}
+export function selectCar(data: SaveData, carId: CarId, storage: StorageLike | null = getDefaultStorage()): SaveData {
+  const owned = data.unlockedCars.includes(carId);
+  const cost = owned ? 0 : CAR_PROFILES[carId].cost;
+  if (data.credits < cost) return data;
+  const next: SaveData = { ...data, selectedCar: carId, credits: data.credits - cost,
+    unlockedCars: owned ? [...data.unlockedCars] : [...data.unlockedCars, carId] };
+  writeSave(next, storage);
+  return next;
 }

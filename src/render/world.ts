@@ -32,6 +32,13 @@ function createRoadTexture(): THREE.CanvasTexture {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
+  // Narrow, low-energy reflection streaks preserve lane contrast without a point-light hotspot.
+  for (let i = 0; i < 28; i++) {
+    const x = (i * 71) % 512;
+    ctx.fillStyle = i % 2 ? 'rgba(70, 180, 205, 0.12)' : 'rgba(220, 75, 140, 0.09)';
+    ctx.fillRect(x, (i * 97) % 512, 2 + i % 3, 32 + i % 45);
+  }
+
   // Subtle horizontal tech grid lines on road
   ctx.fillStyle = 'rgba(0, 240, 255, 0.08)';
   for (let y = 0; y < 512; y += 64) {
@@ -138,8 +145,8 @@ export function createWorldRig(): WorldRig {
   const roadTex = createRoadTexture();
   const roadMat = new THREE.MeshStandardMaterial({
     map: roadTex,
-    roughness: 0.28,
-    metalness: 0.55,
+    roughness: 0.62,
+    metalness: 0.22,
   });
   const road = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_HALF_WIDTH * 2, 320), roadMat);
   road.rotation.x = -Math.PI / 2;
@@ -159,12 +166,12 @@ export function createWorldRig(): WorldRig {
   const leftRailMat = new THREE.MeshStandardMaterial({
     color: 0x00f0ff,
     emissive: 0x00f0ff,
-    emissiveIntensity: 2.0,
+    emissiveIntensity: 0.28,
   });
   const rightRailMat = new THREE.MeshStandardMaterial({
     color: 0xff2a85,
     emissive: 0xff2a85,
-    emissiveIntensity: 2.0,
+    emissiveIntensity: 0.28,
   });
   const railBaseMat = new THREE.MeshStandardMaterial({
     color: 0x16192c,
@@ -197,12 +204,12 @@ export function createWorldRig(): WorldRig {
   const archNeonMat = new THREE.MeshStandardMaterial({
     color: 0x00f0ff,
     emissive: 0x00f0ff,
-    emissiveIntensity: 2.4,
+    emissiveIntensity: 0.32,
   });
   const archAccentMat = new THREE.MeshStandardMaterial({
     color: 0xff2a85,
     emissive: 0xff2a85,
-    emissiveIntensity: 2.2,
+    emissiveIntensity: 0.25,
   });
 
   for (let i = 0; i < archCount; i++) {
@@ -251,7 +258,7 @@ export function createWorldRig(): WorldRig {
         map: tex,
         emissiveMap: tex,
         emissive: 0xffffff,
-        emissiveIntensity: 0.75,
+        emissiveIntensity: 0.16,
         roughness: 0.4,
         metalness: 0.5,
       })
@@ -277,6 +284,7 @@ export function createWorldRig(): WorldRig {
   const sunTex = createSunTexture();
   const sunMat = new THREE.MeshBasicMaterial({
     map: sunTex,
+    color: 0x999999,
     transparent: true,
     fog: false,
     depthWrite: false,
@@ -288,7 +296,7 @@ export function createWorldRig(): WorldRig {
   const ringMat = new THREE.MeshBasicMaterial({
     color: 0x00f0ff,
     transparent: true,
-    opacity: 0.6,
+    opacity: 0.24,
     fog: false,
     blending: THREE.AdditiveBlending,
   });
@@ -321,7 +329,7 @@ export function createWorldRig(): WorldRig {
 
   const update: WorldRig['update'] = (distance, time, primaryColor, secondaryColor, fogColor) => {
     // Scroll road texture cleanly with distance
-    roadTex.offset.y = (distance * 0.068) % 1;
+    roadTex.offset.y = (distance * (22 / 320)) % 1;
 
     // Recycle overhead light arches
     const totalArchSpan = archCount * archSpacing;
@@ -333,10 +341,10 @@ export function createWorldRig(): WorldRig {
     }
 
     // Recycle parallax skyline (moves at 0.72x road speed for rich depth)
-    const cityDist = distance * 0.72;
+    const cityDist = distance;
     for (let i = 0; i < buildings.length; i++) {
       const b = buildings[i];
-      let z = ((b.baseZ + cityDist) % citySpan);
+      let z = ((b.baseZ + cityDist * (0.35 + (i % 3) * 0.2)) % citySpan);
       if (z > 30) z -= citySpan;
       if (z < -citySpan + 30) z += citySpan;
       b.mesh.position.z = z;

@@ -1,7 +1,11 @@
+import { createMissions, advanceMissions } from './missions';
 import { DeterministicRng } from './rng';
 import { computeDerivedStats, type DerivedStats } from './upgrades';
 import {
   FIXED_DT,
+  ROAD_HALF_WIDTH,
+  type CarId,
+  type RunMission,
   LANE_CENTERS,
   NITRO_MIN_ACTIVATE,
   PLAYER_MAX_X,
@@ -23,7 +27,8 @@ import {
 
 const PLAYER_HALF_W = 0.92;
 const PLAYER_HALF_L = 2.05;
-const COMBO_DURATION = 4.2;
+const PLAYER_VISUAL_HALF_W = 1.14;
+export const COMBO_DURATION = 4.2;
 const MAX_COMBO = 10;
 
 export class NeonDriftSim {
@@ -38,6 +43,14 @@ export class NeonDriftSim {
   private zoneIndex = 0;
   private spawnDistanceAccum = 0;
   private waveCount = 0;
+  private corridorLane = 1;
+  private wavesInGroup = 0;
+  private driftReleaseTimer = 0;
+  private nitroWarned = false;
+  private crashTimer = 0;
+  private deathCause: string | null = null;
+  private missions: RunMission[] = [];
+  private passClearances = new Map<number, number>();
 
   private player: PlayerState;
   private combo = 1;
@@ -54,10 +67,10 @@ export class NeonDriftSim {
   private stats: RunStats;
   private events: SimEvent[] = [];
 
-  constructor(upgrades: UpgradeLevels, seed = 20261228) {
+  constructor(upgrades: UpgradeLevels, seed = 20261228, private carId: CarId = 'apex') {
     this.rng = new DeterministicRng(seed);
     this.upgrades = { ...upgrades };
-    this.derived = computeDerivedStats(this.upgrades);
+    this.derived = computeDerivedStats(this.upgrades, this.carId);
     this.player = this.createInitialPlayer();
     this.stats = this.createInitialStats();
     this.seedTitleTraffic();
@@ -76,6 +89,9 @@ export class NeonDriftSim {
       nitro: 40,
       nitroCapacity: this.derived.nitroCapacity,
       nitroActive: false,
+      driftStage: 'idle',
+      driftTravel: 0,
+      nitroRemaining: 0,
       drifting: false,
       driftTimer: 0,
       boostTimer: 0,
@@ -90,6 +106,8 @@ export class NeonDriftSim {
       score: 0,
       distance: 0,
       maxSpeedKmh: 0,
+      driftReleases: 0,
+      driftDistance: 0,
       nearMisses: 0,
       smashes: 0,
       orbsCollected: 0,
@@ -123,7 +141,7 @@ export class NeonDriftSim {
 
   public setUpgrades(upgrades: UpgradeLevels): void {
     this.upgrades = { ...upgrades };
-    this.derived = computeDerivedStats(this.upgrades);
+    this.derived = computeDerivedStats(this.upgrades, this.carId);
     if (this.phase !== 'playing') {
       this.player.maxShields = this.derived.maxShields;
       this.player.shields = this.derived.maxShields;
@@ -131,7 +149,24 @@ export class NeonDriftSim {
     }
   }
 
-  public startRun(seed?: number): void {
+  public setCar(carId: CarId): void {
+    if (this.phase === 'playing' || this.phase === 'paused' || this.phase === 'crashing') return;
+    this.carId = carId;
+    this.setUpgrades(this.upgrades);
+  }
+
+  public pause(): void { if (this.phase === 'playing') this.phase = 'paused'; }
+  public resume(): void { if (this.phase === 'paused') this.phase = 'playing'; }
+
+  public startRun(seed?: number, runIndex = 0): void {
+    this.missions = createMissions(runIndex);
+    this.deathCause = null;
+    this.crashTimer = 0;
+    this.driftReleaseTimer = 0;
+    this.nitroWarned = false;
+    this.corridorLane = 1;
+    this.wavesInGroup = 0;
+    this.passClearances.clear();
     if (seed !== undefined) {
       this.rng = new DeterministicRng(seed);
     }
@@ -142,7 +177,7 @@ export class NeonDriftSim {
     this.zoneIndex = 0;
     this.spawnDistanceAccum = 0;
     this.waveCount = 0;
-    this.derived = computeDerivedStats(this.upgrades);
+    this.derived = computeDerivedStats(this.upgrades, this.carId);
     this.player = this.createInitialPlayer();
     this.stats = this.createInitialStats();
     this.combo = 1;
@@ -166,6 +201,10 @@ export class NeonDriftSim {
 
   public returnToTitle(): void {
     this.phase = 'title';
+    this.events = [];
+    this.stats = this.createInitialStats();
+    this.deathCause = null;
+    this.crashTimer = 0;
     this.accumulator = 0;
     this.player = this.createInitialPlayer();
     this.player.nitro = 40;
@@ -177,9 +216,10 @@ export class NeonDriftSim {
    * Clamps frame dt to avoid spiral-of-death on tab switch.
    */
   public step(frameDt: number, input: InputState): SimEvent[] {
+    this.events = [];
+    if (this.phase === 'paused') return this.events;
     const clampedDt = Math.min(Math.max(frameDt, 0), 0.1);
     this.accumulator += clampedDt;
-    this.events = [];
 
     while (this.accumulator >= FIXED_DT - 1e-9) {
       this.stepFixed(FIXED_DT, input);
@@ -192,6 +232,7 @@ export class NeonDriftSim {
 
   /** Advances exactly one fixed timestep (useful for deterministic testing). */
   public stepFixed(dt: number, input: InputState): void {
+    if (this.phase === 'paused') return;
     this.time += dt;
 
     // Decay screen shake & flash
@@ -204,6 +245,14 @@ export class NeonDriftSim {
 
     if (this.phase === 'title') {
       this.stepTitleAutopilot(dt);
+      return;
+    }
+
+    if (this.phase === 'crashing') {
+      this.crashTimer = Math.max(0, this.crashTimer - dt);
+      this.player.speed *= Math.pow(0.04, dt);
+      this.player.yaw += dt * 0.35;
+      if (this.crashTimer <= 1e-9) this.phase = 'gameover';
       return;
     }
 
@@ -228,6 +277,7 @@ export class NeonDriftSim {
     // Nitro activation & drain
     if (input.nitro && !p.nitroActive && p.nitro >= NITRO_MIN_ACTIVATE) {
       p.nitroActive = true;
+      this.nitroWarned = false;
       this.shakeIntensity = Math.max(this.shakeIntensity, 0.45);
       this.triggerFlash('#00f0ff', 0.32);
       this.events.push({ type: 'nitroStart' });
@@ -240,6 +290,12 @@ export class NeonDriftSim {
         p.nitroActive = false;
         this.events.push({ type: 'nitroEnd' });
       }
+    }
+
+    p.nitroRemaining = p.nitroActive ? p.nitro / this.derived.nitroDrainRate : 0;
+    if (p.nitroActive && p.nitroRemaining <= 1.2 && !this.nitroWarned) {
+      this.nitroWarned = true;
+      this.events.push({ type: 'nitroWarning' });
     }
 
     // Timers
@@ -283,6 +339,7 @@ export class NeonDriftSim {
       p.vx += Math.sign(dv) * maxDv;
     }
 
+    const previousX = p.x;
     p.x += p.vx * dt;
     if (p.x < -PLAYER_MAX_X) {
       p.x = -PLAYER_MAX_X;
@@ -303,27 +360,43 @@ export class NeonDriftSim {
     p.roll += (targetRoll - p.roll) * Math.min(1, 11 * dt);
     p.pitch += (targetPitch - p.pitch) * Math.min(1, 9 * dt);
 
-    // Drift Nitro charging & Drift combo build
-    if (isDrifting) {
+    const lateralSpeed = Math.abs(p.x - previousX) / dt;
+    const scraping = Math.abs(p.x) >= ROAD_HALF_WIDTH - 1.5;
+    const slipping = isDrifting && !scraping && lateralSpeed > 0.6 && Math.abs(p.yaw) > 0.1;
+    p.drifting = slipping;
+    if (scraping) {
+      this.resetDrift();
+      this.comboTimer = Math.max(0, this.comboTimer - dt * 2);
+    } else if (slipping) {
+      if (p.driftStage === 'idle' || p.driftStage === 'releasing') {
+        this.resetDrift();
+        p.driftStage = 'entry';
+      }
       p.driftTimer += dt;
-      if (!p.nitroActive) {
-        const lateralFactor = Math.min(1, Math.abs(p.vx) / 7.5);
-        p.nitro = Math.min(
-          p.nitroCapacity,
-          p.nitro + this.derived.driftNitroRate * (0.45 + 0.55 * lateralFactor) * dt
-        );
+      p.driftTravel += lateralSpeed * dt;
+      this.stats.driftDistance += p.speed * dt;
+      if (p.driftTimer >= 0.22 && p.driftTravel >= 1) p.driftStage = 'sustained';
+      if (p.driftStage === 'sustained' && !p.nitroActive) {
+        p.nitro = Math.min(p.nitroCapacity, p.nitro + this.derived.driftNitroRate * Math.min(1, lateralSpeed / 7.5) * dt);
       }
-      // Every 1.1s of sustained drift refreshes combo
-      if (p.driftTimer >= 1.1) {
-        p.driftTimer -= 1.1;
+    } else if (!input.drift && p.driftStage === 'sustained') {
+      p.driftStage = 'releasing';
+      this.driftReleaseTimer = 0.8;
+    } else if (p.driftStage === 'releasing') {
+      this.driftReleaseTimer -= dt;
+      if (Math.abs(steer) < 0.12 && Math.abs(p.vx) < 1 && Math.abs(p.yaw) < 0.12) {
+        const bonus = Math.min(18, 6 + p.driftTravel * 2);
+        const earnedNitro = p.nitroActive ? 0 : Math.min(p.nitroCapacity - p.nitro, bonus);
+        p.nitro += earnedNitro;
         this.bumpCombo(1);
-      }
-    } else {
-      p.driftTimer = Math.max(0, p.driftTimer - dt * 2);
-      // Passive tiny nitro trickle while at high speed
-      if (!p.nitroActive) {
-        p.nitro = Math.min(p.nitroCapacity, p.nitro + 1.6 * dt);
-      }
+        this.stats.driftReleases++;
+        this.events.push({ type: 'driftRelease', nitro: earnedNitro });
+        this.resetDrift();
+      } else if (this.driftReleaseTimer <= 0 || input.drift) this.resetDrift();
+    } else if (!input.drift) this.resetDrift();
+
+    if (!input.drift && !scraping && !p.nitroActive) {
+      p.nitro = Math.min(p.nitroCapacity, p.nitro + 1.6 * dt);
     }
 
     // Distance & Score
@@ -348,7 +421,7 @@ export class NeonDriftSim {
 
     // Spawn waves based on distance traveled
     this.spawnDistanceAccum += dz;
-    const waveSpacing = Math.max(30, 48 - progression * 14);
+    const waveSpacing = 100 - progression * 15;
     while (this.spawnDistanceAccum >= waveSpacing) {
       this.spawnDistanceAccum -= waveSpacing;
       this.spawnWave();
@@ -356,9 +429,19 @@ export class NeonDriftSim {
 
     // Update entities & check collisions
     this.updateTraffic(dt, dz);
+    if (this.phase !== 'playing') return;
     this.updateOrbs(dt, dz);
     this.updateBoostPads(dz);
     this.updateLaserGates(dz);
+    for (const mission of advanceMissions(this.missions, this.stats)) {
+      this.events.push({ type: 'missionComplete', label: mission.label, reward: mission.reward });
+    }
+  }
+
+  private resetDrift(): void {
+    this.player.driftStage = 'idle';
+    this.player.driftTravel = 0;
+    this.player.driftTimer = 0;
   }
 
   private stepTitleAutopilot(dt: number): void {
@@ -405,9 +488,20 @@ export class NeonDriftSim {
     const spawnZ = -215;
     const difficulty = Math.min(1, this.stats.distance / 4500);
 
-    // Always pick 1 guaranteed open lane so waves are 100% fair
-    const openLane = this.rng.int(0, 3);
-    const otherLanes = [0, 1, 2, 3].filter((l) => l !== openLane);
+    // Keep the corridor open until ALL preceding hazards have passed. A new
+    // group changes at most one lane, with 215m of unobstructed approach.
+    if (this.wavesInGroup >= 3) {
+      if (this.traffic.some(car => car.z < 12) || this.laserGates.some(gate => gate.z < 12)) {
+        this.spawnOrbLine(LANE_CENTERS[this.corridorLane], spawnZ, 3, 0);
+        return;
+      }
+      this.corridorLane = Math.max(0, Math.min(3, this.corridorLane + this.rng.pick([-1, 1])));
+      this.wavesInGroup = 0;
+      this.spawnBoostPad(this.corridorLane, spawnZ + 20);
+    }
+    this.wavesInGroup++;
+    const openLane = this.corridorLane;
+    const otherLanes = [0, 1, 2, 3].filter(l => l !== openLane);
 
     // Decide how many traffic cars in this wave (1 to 2, occasionally 3 at high difficulty)
     const roll = this.rng.next();
@@ -422,7 +516,7 @@ export class NeonDriftSim {
     }
 
     // Occasional laser gate (every 5th wave after wave 3)
-    if (this.waveCount >= 4 && this.waveCount % 5 === 0) {
+    if (this.waveCount >= 4 && this.waveCount % (this.zoneIndex === 2 ? 3 : 6) === 0) {
       const gateLanes = this.rng.next() < 0.5 ? 2 : 1;
       let gateCenterX: number;
       let gateWidth: number;
@@ -471,7 +565,7 @@ export class NeonDriftSim {
 
   private spawnTrafficCar(lane: number, z: number): void {
     const archetypes: readonly TrafficArchetype[] = ['coupe', 'cybertruck', 'interceptor'];
-    const archetype = this.rng.pick(archetypes);
+    const archetype = this.zoneIndex === 1 && this.rng.next() < 0.6 ? 'cybertruck' : this.rng.pick(archetypes);
     const width = archetype === 'cybertruck' ? 2.1 : 1.85;
     const length = archetype === 'cybertruck' ? 4.7 : archetype === 'interceptor' ? 4.3 : 4.0;
     const speed =
@@ -486,7 +580,7 @@ export class NeonDriftSim {
       lane,
       x: LANE_CENTERS[lane],
       z,
-      speed,
+      speed: speed + (this.zoneIndex === 2 ? 8 : 0),
       width,
       length,
       archetype,
@@ -556,7 +650,7 @@ export class NeonDriftSim {
           continue;
         } else if (p.invulnTimer <= 0) {
           this.handleHazardCollision(car.x, car.z, car);
-          if (this.phase === 'gameover') {
+          if (this.phase === 'crashing') {
             survivors.push(car);
             break;
           }
@@ -564,11 +658,24 @@ export class NeonDriftSim {
         }
       }
 
-      // Near-miss detection when car passes beside player
-      if (!car.nearMissed && car.z > -0.6 && car.z < 3.2 && dx >= hitW && dx < hitW + 1.45) {
+      // Measure minimum physical edge clearance throughout longitudinal overlap,
+      // then award only after the rear bumper has safely cleared the player.
+      const projectedPlayerWidth = PLAYER_VISUAL_HALF_W * Math.abs(Math.cos(p.yaw)) + PLAYER_HALF_L * Math.abs(Math.sin(p.yaw));
+      const clearance = dx - (projectedPlayerWidth + car.width * 0.5);
+      if (dzAbs < PLAYER_HALF_L + car.length * 0.5) {
+        this.passClearances.set(car.id, Math.min(this.passClearances.get(car.id) ?? Infinity, clearance));
+      }
+      const gap = this.passClearances.get(car.id);
+      if (!car.nearMissed && car.z > PLAYER_HALF_L + car.length * 0.5 && gap !== undefined) {
+        this.passClearances.delete(car.id);
         car.nearMissed = true;
+        if (gap < 0 || gap > 0.6 || p.nitroActive || p.invulnTimer > 0) {
+          if (car.z < 24) survivors.push(car);
+          continue;
+        }
+        const tier = gap <= 0.22 ? 'RAZOR' : 'CLOSE';
         this.bumpCombo(1);
-        const pts = Math.round(250 * this.combo * this.derived.scoreMultiplier);
+        const pts = Math.round((tier === 'RAZOR' ? 400 : 250) * this.combo * this.derived.scoreMultiplier);
         this.stats.score += pts;
         this.stats.nearMisses += 1;
         this.stats.creditsEarned += 15;
@@ -579,6 +686,8 @@ export class NeonDriftSim {
         this.triggerFlash('#00f0ff', 0.2);
         this.events.push({
           type: 'nearMiss',
+          tier,
+          clearance: gap,
           x: car.x,
           z: car.z,
           points: pts,
@@ -592,6 +701,8 @@ export class NeonDriftSim {
     }
 
     this.traffic = survivors;
+    const aliveIds = new Set(survivors.map(car => car.id));
+    for (const id of this.passClearances.keys()) if (!aliveIds.has(id)) this.passClearances.delete(id);
   }
 
   private updateOrbs(dt: number, dz: number): void {
@@ -702,7 +813,7 @@ export class NeonDriftSim {
         } else if (p.invulnTimer <= 0) {
           gate.smashed = true;
           this.handleHazardCollision(gate.x, gate.z);
-          if (this.phase === 'gameover') {
+          if (this.phase === 'crashing') {
             break;
           }
           continue;
@@ -719,6 +830,7 @@ export class NeonDriftSim {
 
   private handleHazardCollision(hx: number, hz: number, car?: TrafficCar): void {
     const p = this.player;
+    this.resetDrift();
     if (p.shields > 0) {
       p.shields -= 1;
       p.invulnTimer = 1.65;
@@ -739,7 +851,11 @@ export class NeonDriftSim {
       // Finalize run credits (add distance bonus)
       const distanceCredits = Math.floor(this.stats.distance / 25);
       this.stats.creditsEarned += distanceCredits;
-      this.phase = 'gameover';
+      this.phase = 'crashing';
+      this.crashTimer = 0.6;
+      this.deathCause = car ? `${car.archetype.toUpperCase()} collision` : 'LASER GATE collision';
+      p.nitroActive = false;
+      p.drifting = false;
       this.shakeIntensity = 1.0;
       this.triggerFlash('#ff1e42', 0.65);
       this.events.push({ type: 'crash', x: p.x, z: 0 });
@@ -749,6 +865,11 @@ export class NeonDriftSim {
   public getSnapshot(): SimSnapshot {
     const zoneBlend = (this.stats.distance % ZONE_DISTANCE) / ZONE_DISTANCE;
     return {
+      safeLane: this.corridorLane,
+      carId: this.carId,
+      missions: this.missions.map(m => ({ ...m })),
+      deathCause: this.deathCause,
+      crashTimer: this.crashTimer,
       phase: this.phase,
       time: this.time,
       zoneIndex: this.zoneIndex,

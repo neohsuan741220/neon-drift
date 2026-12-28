@@ -1,4 +1,4 @@
-export type GamePhase = 'title' | 'playing' | 'gameover';
+export type GamePhase = 'title' | 'playing' | 'paused' | 'crashing' | 'gameover';
 
 export type UpgradeKey = 'engine' | 'chassis' | 'nitro' | 'shield';
 
@@ -9,7 +9,17 @@ export interface UpgradeLevels {
   shield: number;  // 1..5
 }
 
+export type CarId = 'apex' | 'razor' | 'titan';
+export type MissionKind = 'nearMisses' | 'driftReleases' | 'smashes' | 'distance';
+export interface RunMission {
+  kind: MissionKind; label: string; target: number; reward: number; progress: number; completed: boolean;
+}
+
 export interface SaveData {
+  selectedCar: CarId;
+  unlockedCars: CarId[];
+  runsStarted: number;
+  tutorialSeen: boolean;
   bestScore: number;
   bestDistance: number;
   credits: number;
@@ -20,7 +30,7 @@ export interface SaveData {
 export interface InputState {
   steer: number;      // -1 (left) to +1 (right)
   drift: boolean;     // hold to drift
-  nitro: boolean;     // trigger/hold to activate nitro when >= 30%
+  nitro: boolean;     // trigger/hold to activate nitro when >= 30 units
 }
 
 export type TrafficArchetype = 'coupe' | 'cybertruck' | 'interceptor';
@@ -64,7 +74,7 @@ export interface LaserGate {
 }
 
 export type SimEvent =
-  | { type: 'nearMiss'; x: number; z: number; points: number; combo: number }
+  | { type: 'nearMiss'; tier: 'CLOSE' | 'RAZOR'; clearance: number; x: number; z: number; points: number; combo: number }
   | { type: 'smash'; x: number; z: number; points: number; combo: number; colorIndex: number }
   | { type: 'orb'; x: number; z: number; points: number; credits: number }
   | { type: 'boostPad'; x: number; z: number; points: number }
@@ -72,6 +82,9 @@ export type SimEvent =
   | { type: 'crash'; x: number; z: number }
   | { type: 'nitroStart' }
   | { type: 'nitroEnd' }
+  | { type: 'nitroWarning' }
+  | { type: 'driftRelease'; nitro: number }
+  | { type: 'missionComplete'; label: string; reward: number }
   | { type: 'zoneChange'; zoneIndex: number; zoneName: string };
 
 export interface ZonePalette {
@@ -141,6 +154,9 @@ export interface PlayerState {
   nitro: number;        // 0..nitroCapacity
   nitroCapacity: number;
   nitroActive: boolean;
+  driftStage: 'idle' | 'entry' | 'sustained' | 'releasing';
+  driftTravel: number;
+  nitroRemaining: number;
   drifting: boolean;
   driftTimer: number;
   boostTimer: number;
@@ -153,6 +169,8 @@ export interface RunStats {
   score: number;
   distance: number;
   maxSpeedKmh: number;
+  driftReleases: number;
+  driftDistance: number;
   nearMisses: number;
   smashes: number;
   orbsCollected: number;
@@ -161,6 +179,11 @@ export interface RunStats {
 }
 
 export interface SimSnapshot {
+  safeLane: number;
+  carId: CarId;
+  missions: RunMission[];
+  deathCause: string | null;
+  crashTimer: number;
   phase: GamePhase;
   time: number;
   zoneIndex: number;

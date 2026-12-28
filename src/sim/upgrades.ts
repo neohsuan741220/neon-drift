@@ -1,4 +1,4 @@
-import type { UpgradeKey, UpgradeLevels } from './types';
+import { NITRO_MIN_ACTIVATE, type CarId, type UpgradeKey, type UpgradeLevels } from './types';
 
 export interface UpgradeSpec {
   key: UpgradeKey;
@@ -48,7 +48,7 @@ export interface DerivedStats {
   nitroCapacity: number;    // 100 .. 160
   nitroDrainRate: number;   // nitro/sec while overdrive active
   nitroSpeedBonus: number;  // multiplier during nitro
-  maxShields: number;       // 1 .. 4
+  maxShields: number;       // 1 .. 5, plus car bonus
   orbMagnetRadius: number;  // meters
 }
 
@@ -64,25 +64,46 @@ export function getUpgradeCost(key: UpgradeKey, currentLevel: number): number | 
   return spec.costs[lv - 1];
 }
 
-export function computeDerivedStats(levels: UpgradeLevels): DerivedStats {
+export function computeDerivedStats(levels: UpgradeLevels, carId: CarId = 'apex'): DerivedStats {
   const eng = clampUpgradeLevel(levels.engine) - 1;
   const cha = clampUpgradeLevel(levels.chassis) - 1;
   const nit = clampUpgradeLevel(levels.nitro) - 1;
   const shd = clampUpgradeLevel(levels.shield) - 1;
 
-  // Shields: Lv1=1, Lv2=2, Lv3=2, Lv4=3, Lv5=4
-  const shieldsByLv = [1, 2, 2, 3, 4];
+  const car = CAR_PROFILES[carId];
 
   return {
-    baseSpeed: 62 + eng * 3.8,
-    maxSpeed: 94 + eng * 5.5,
+    baseSpeed: (62 + eng * 3.8) * car.speed,
+    maxSpeed: (94 + eng * 5.5) * car.speed,
     scoreMultiplier: 1 + eng * 0.15,
-    steerAccel: 36 + cha * 4.5,
-    driftNitroRate: 24 + cha * 5.0,
-    nitroCapacity: 100 + nit * 15,
+    steerAccel: (36 + cha * 4.5) * car.handling,
+    driftNitroRate: (24 + cha * 5.0) * car.charge,
+    nitroCapacity: (100 + nit * 15) + car.tank,
     nitroDrainRate: 23 - nit * 2.1,
     nitroSpeedBonus: 1.56 + nit * 0.05,
-    maxShields: shieldsByLv[shd],
+    maxShields: 1 + shd + car.shields,
     orbMagnetRadius: 2.3 + shd * 0.9,
   };
+}
+
+export const CAR_PROFILES = {
+  apex: { name: 'Apex GT', cost: 0, speed: 1, handling: 1, charge: 1, tank: 0, shields: 0, color: 0x4099c9, description: 'Balanced speed and handling' },
+  razor: { name: 'Razor X', cost: 650, speed: 0.96, handling: 1.3, charge: 1.3, tank: -10, shields: 0, color: 0xba4a95, description: '30% quicker handling and drift charge · 4% lower speed · smaller tank' },
+  titan: { name: 'Titan V8', cost: 950, speed: 0.93, handling: 0.8, charge: 0.9, tank: 25, shields: 1, color: 0xba7437, description: '+1 shield · +25 tank · 20% slower handling · 7% lower speed' },
+} satisfies Record<CarId, { name: string; cost: number; speed: number; handling: number; charge: number; tank: number; shields: number; color: number; description: string }>;
+
+export function nitroThresholdPercent(capacity: number): number {
+  return NITRO_MIN_ACTIVATE / capacity * 100;
+}
+
+export function upgradeStatsText(key: UpgradeKey, levels: UpgradeLevels, car: CarId): string {
+  const before = computeDerivedStats(levels, car);
+  const after = computeDerivedStats({ ...levels, [key]: Math.min(5, levels[key] + 1) }, car);
+  const pair = (a: number, b: number) => `${Number(a.toFixed(2))} → ${Number(b.toFixed(2))}`;
+  switch (key) {
+    case 'engine': return `Cruise ${pair(before.baseSpeed * 3.6, after.baseSpeed * 3.6)} km/h · Top ${pair(before.maxSpeed * 3.6, after.maxSpeed * 3.6)} km/h · Score ×${pair(before.scoreMultiplier, after.scoreMultiplier)}`;
+    case 'chassis': return `Steering ${pair(before.steerAccel, after.steerAccel)} m/s² · Charge ${pair(before.driftNitroRate, after.driftNitroRate)}/s`;
+    case 'nitro': return `Tank ${pair(before.nitroCapacity, after.nitroCapacity)} · Drain ${pair(before.nitroDrainRate, after.nitroDrainRate)}/s · Speed ×${pair(before.nitroSpeedBonus, after.nitroSpeedBonus)}`;
+    case 'shield': return `Shields ${pair(before.maxShields, after.maxShields)} · Magnet ${pair(before.orbMagnetRadius, after.orbMagnetRadius)} m`;
+  }
 }

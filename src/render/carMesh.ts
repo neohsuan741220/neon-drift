@@ -13,6 +13,8 @@ function createUnderglowTexture(): THREE.CanvasTexture {
 }
 
 import * as THREE from 'three';
+import { CAR_PROFILES } from '../sim/upgrades';
+import type { CarId } from '../sim/types';
 
 export interface PlayerCarRig {
   root: THREE.Group;
@@ -40,19 +42,21 @@ export interface PlayerCarRig {
   ) => void;
 }
 
-export function createPlayerCarRig(): PlayerCarRig {
+export function createPlayerCarRig(carId: CarId = 'apex'): PlayerCarRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
-  const hullMat = new THREE.MeshStandardMaterial({
-    color: 0x131726,
-    metalness: 0.85,
-    roughness: 0.22,
+  const hullMat = new THREE.MeshPhysicalMaterial({
+    color: CAR_PROFILES[carId].color,
+    metalness: 0.5,
+    roughness: 0.3,
+    clearcoat: 1,
+    clearcoatRoughness: 0.2,
   });
 
   const accentHullMat = new THREE.MeshStandardMaterial({
-    color: 0x1e253d,
+    color: CAR_PROFILES[carId].color,
     metalness: 0.78,
     roughness: 0.28,
   });
@@ -88,15 +92,32 @@ export function createPlayerCarRig(): PlayerCarRig {
   });
 
   // Main lower wedge chassis
-  const mainBody = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.42, 4.15), hullMat);
+  const mainBody = new THREE.Mesh(sculptedHull(1.78, 0.42, 4.15, 0.78), hullMat);
   mainBody.position.set(0, 0.46, 0);
   bodyGroup.add(mainBody);
 
   // Sloped front hood
-  const nose = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.24, 1.45), accentHullMat);
+  const nose = new THREE.Mesh(sculptedHull(1.56, 0.24, 1.45, 0.55), accentHullMat);
   nose.position.set(0, 0.52, -1.48);
   nose.rotation.x = 0.14;
   bodyGroup.add(nose);
+
+  for (const side of [-1, 1]) {
+    for (const z of [-1.3, 1.3]) {
+      const fender = new THREE.Mesh(sculptedHull(0.5, 0.3, 1.05, 0.8), hullMat);
+      fender.position.set(side * 0.87, 0.65, z);
+      bodyGroup.add(fender);
+    }
+    const intake = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.2, 0.85), glassMat);
+    intake.position.set(side * 1.11, 0.5, 0.35);
+    intake.rotation.y = side * 0.12;
+    bodyGroup.add(intake);
+  }
+  for (let i = -2; i <= 2; i++) {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.23, 0.65), hullMat);
+    fin.position.set(i * 0.28, 0.27, 1.95);
+    bodyGroup.add(fin);
+  }
 
   // Front splitter lip
   const splitter = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.08, 0.45), hullMat);
@@ -128,7 +149,7 @@ export function createPlayerCarRig(): PlayerCarRig {
   }
 
   // Sculpted tinted cockpit canopy
-  const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.42, 1.85), glassMat);
+  const canopy = new THREE.Mesh(sculptedHull(1.28, 0.42, 1.85, 0.7), glassMat);
   canopy.position.set(0, 0.82, -0.08);
   bodyGroup.add(canopy);
 
@@ -147,6 +168,12 @@ export function createPlayerCarRig(): PlayerCarRig {
   wingBlade.position.set(0, 1.06, 1.86);
   wingBlade.rotation.x = 0.1;
   bodyGroup.add(wingBlade);
+  wingBlade.scale.x = carId === 'razor' ? 1.15 : carId === 'titan' ? 0.85 : 1;
+  if (carId === 'titan') {
+    const scoop = new THREE.Mesh(sculptedHull(0.7, 0.22, 0.8, 0.85), hullMat);
+    scoop.position.set(0, 0.79, -1.3);
+    bodyGroup.add(scoop);
+  }
 
   const wingNeon = new THREE.Mesh(new THREE.BoxGeometry(2.06, 0.04, 0.06), trimMat);
   wingNeon.position.set(0, 1.08, 2.08);
@@ -259,7 +286,7 @@ export function createPlayerCarRig(): PlayerCarRig {
   underglowPlane.position.set(0, 0.04, 0.05);
   bodyGroup.add(underglowPlane);
 
-  const underglowLight = new THREE.PointLight(0x00f0ff, 3.2, 10, 1.6);
+  const underglowLight = new THREE.PointLight(0x00f0ff, 0, 4, 2);
   underglowLight.position.set(0, 0.4, 0.2);
   bodyGroup.add(underglowLight);
 
@@ -268,13 +295,14 @@ export function createPlayerCarRig(): PlayerCarRig {
     color: 0x38bdf8,
     transparent: true,
     opacity: 0.18,
-    wireframe: true,
+
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const shieldMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(2.45, 1), shieldMat);
-  shieldMesh.scale.set(0.68, 0.48, 1.05);
-  shieldMesh.position.set(0, 0.68, 0);
+  const shieldMesh = new THREE.Mesh(new THREE.TorusGeometry(1.35, 0.018, 8, 72), shieldMat);
+  shieldMesh.rotation.x = Math.PI / 2;
+  shieldMesh.scale.set(1, 1.82, 1);
+  shieldMesh.position.set(0, 0.17, 0);
   bodyGroup.add(shieldMesh);
 
   const update: PlayerCarRig['update'] = (
@@ -317,19 +345,19 @@ export function createPlayerCarRig(): PlayerCarRig {
     if (nitroActive) {
       trimMat.color.setHex(0xffd24c);
       trimMat.emissive.setHex(0xffaa00);
-      trimMat.emissiveIntensity = 3.2;
+      trimMat.emissiveIntensity = 1.8;
       underglowMat.color.setHex(0xffaa00);
       underglowMat.opacity = 0.68;
       underglowLight.color.setHex(0xffaa00);
-      underglowLight.intensity = 5.5;
+      underglowLight.intensity = 0;
     } else {
       trimMat.color.copy(primaryColor);
       trimMat.emissive.copy(primaryColor);
-      trimMat.emissiveIntensity = drifting ? 2.8 : 2.1;
+      trimMat.emissiveIntensity = drifting ? 1.5 : 0.8;
       underglowMat.color.copy(primaryColor);
       underglowMat.opacity = drifting ? 0.56 : 0.4;
       underglowLight.color.copy(primaryColor);
-      underglowLight.intensity = drifting ? 4.2 : 3.0;
+      underglowLight.intensity = 0;
     }
 
     // Invulnerability blink after shield break
@@ -342,8 +370,8 @@ export function createPlayerCarRig(): PlayerCarRig {
     // Shield shell visibility (only in active gameplay)
     shieldMesh.visible = showShield && shields > 0;
     if (shieldMesh.visible) {
-      shieldMesh.rotation.y = time * 0.6;
-      shieldMat.opacity = 0.09 + Math.sin(time * 4.5) * 0.035;
+
+      shieldMat.opacity = 0.28 + Math.sin(time * 4.5) * 0.08;
       shieldMat.color.setHex(shields >= 2 ? 0x00ff9d : 0x38bdf8);
     }
   };
@@ -360,4 +388,17 @@ export function createPlayerCarRig(): PlayerCarRig {
     shieldMat,
     update,
   };
+}
+
+function sculptedHull(width: number, height: number, length: number, taper: number): THREE.BufferGeometry {
+  const geometry = new THREE.BoxGeometry(width, height, length);
+  const positions = geometry.getAttribute('position');
+  for (let i = 0; i < positions.count; i++) {
+    const front = positions.getZ(i) < 0;
+    const top = positions.getY(i) > 0;
+    positions.setX(i, positions.getX(i) * (front ? taper : 1) * (top ? 0.85 : 1));
+    if (front && top) positions.setY(i, positions.getY(i) * 0.45);
+  }
+  geometry.computeVertexNormals();
+  return geometry;
 }

@@ -2,17 +2,18 @@ import './style.css';
 import { NeonAudioEngine } from './audio';
 import { NeonSceneRenderer } from './render/scene';
 import { SpeedLineOverlay } from './render/speedLines';
-import { NeonDriftSim } from './sim/simulation';
+import { DrivingInput } from './input';
+import { advanceTutorial, type TutorialStep } from './onboarding';
+import { COMBO_DURATION, NeonDriftSim } from './sim/simulation';
 import {
   NITRO_MIN_ACTIVATE,
   ZONE_PALETTES,
-  type InputState,
   type SaveData,
   type SimEvent,
   type SimSnapshot,
 } from './sim/types';
-import { UPGRADE_SPECS, getUpgradeCost } from './sim/upgrades';
-import { applyRunResult, loadSave, purchaseUpgrade, writeSave } from './storage';
+import { CAR_PROFILES, UPGRADE_SPECS, getUpgradeCost, nitroThresholdPercent, upgradeStatsText } from './sim/upgrades';
+import { applyRunResult, loadSave, purchaseUpgrade, selectCar, writeSave } from './storage';
 
 const webglCanvas = document.getElementById('webgl-canvas') as HTMLCanvasElement;
 const fxCanvas = document.getElementById('fx-canvas') as HTMLCanvasElement;
@@ -48,22 +49,105 @@ const goHighlights = document.getElementById('go-highlights') as HTMLElement;
 const upgradeGrid = document.getElementById('upgrade-grid') as HTMLElement;
 
 let save: SaveData = loadSave();
-const sim = new NeonDriftSim(save.upgrades);
+const sim = new NeonDriftSim(save.upgrades, 20261228, save.selectedCar);
 const sceneRenderer = new NeonSceneRenderer(webglCanvas);
 const speedLines = new SpeedLineOverlay(fxCanvas);
 const audio = new NeonAudioEngine(save.muted);
 
-// Input state
-const keys = new Set<string>();
-let touchSteer = 0;
-let touchDrift = false;
-let touchNitro = false;
-let activeDragPointerId: number | null = null;
-let dragLastX = 0;
+const inputController = new DrivingInput(webglCanvas, btnDrift, btnNitro,
+  () => sim.getSnapshot().phase === 'playing', () => audio.unlock());
+const pauseOverlay = element('pause-overlay');
+const missionHud = element('mission-hud');
+const onboarding = element('onboarding');
+let tutorialStep: TutorialStep = 3;
+let tutorialStartX = 0;
+
+function setTutorialStep(step: TutorialStep): void {
+  tutorialStep = step;
+  if (step === 3 && !save.tutorialSeen) {
+    save = { ...save, tutorialSeen: true };
+    writeSave(save);
+  }
+  onboarding.classList.toggle('hidden', step === 3);
+}
+
+element('btn-skip-tutorial').addEventListener('click', () => {
+  setTutorialStep(advanceTutorial(tutorialStep, 0, [], true));
+});
 let lastPhase = sim.getSnapshot().phase;
 
+function element(id: string): HTMLElement {
+  const node = document.getElementById(id);
+  if (!node) throw new Error(`Missing UI element: ${id}`);
+  return node;
+}
+
+function setPaused(paused: boolean): void {
+  if (paused) sim.pause(); else sim.resume();
+  const active = sim.getSnapshot().phase === 'paused';
+  inputController.clear();
+  audio.setPaused(active);
+  pauseOverlay.classList.toggle('hidden', !active);
+  if (active) element('btn-resume').focus();
+}
+
+function toTitle(): void {
+  inputController.clear();
+  sim.returnToTitle();
+  audio.setPaused(false);
+  pauseOverlay.classList.add('hidden');
+  gameoverOverlay.classList.add('hidden');
+  hudEl.classList.add('hidden');
+  titleOverlay.classList.remove('hidden');
+  lastPhase = 'title';
+  syncTitleBest();
+}
+
+function renderCars(): void {
+  const grid = element('car-grid');
+  grid.replaceChildren();
+  for (const id of ['apex', 'razor', 'titan'] as const) {
+    const car = CAR_PROFILES[id];
+    const card = document.createElement('div');
+    card.className = 'car-card';
+    card.style.setProperty('--car-color', `#${car.color.toString(16).padStart(6, '0')}`);
+    const name = document.createElement('strong');
+    name.textContent = car.name;
+    const desc = document.createElement('p');
+    desc.textContent = car.description;
+    const button = document.createElement('button');
+    button.className = 'upgrade-btn';
+    const owned = save.unlockedCars.includes(id);
+    button.textContent = save.selectedCar === id ? 'SELECTED' : owned ? 'SELECT' : `UNLOCK ₵ ${car.cost}`;
+    button.disabled = save.selectedCar === id || (!owned && save.credits < car.cost);
+    button.addEventListener('click', () => {
+      save = selectCar(save, id);
+      sim.setCar(save.selectedCar);
+      goBank.textContent = `₵ ${save.credits.toLocaleString()}`;
+      renderCars();
+      renderUpgradeGrid();
+      syncTitleBest();
+    });
+    card.append(name, desc, button);
+    grid.append(card);
+  }
+}
+
+function openGarage(): void {
+  titleOverlay.classList.add('hidden');
+  element('garage-kicker').textContent = 'BUILD YOUR NEXT RUN';
+  element('run-summary').classList.add('hidden');
+  goHighlights.classList.add('hidden');
+  element('death-cause').textContent = '';
+  element('garage-missions').textContent = 'Three fresh missions await on your next run.';
+  goBank.textContent = `₵ ${save.credits.toLocaleString()}`;
+  renderCars();
+  renderUpgradeGrid();
+  gameoverOverlay.classList.remove('hidden');
+}
+
 function syncMuteButtons(): void {
-  const label = save.muted ? 'SFX OFF' : 'SFX ON';
+  const label = save.muted ? 'AUDIO OFF' : 'AUDIO ON';
   btnMute.textContent = label;
   btnTitleMute.textContent = label;
 }
@@ -116,7 +200,7 @@ function renderUpgradeGrid(): void {
 
     const descEl = document.createElement('div');
     descEl.className = 'upgrade-desc';
-    descEl.textContent = spec.shortDesc;
+    descEl.textContent = upgradeStatsText(spec.key, save.upgrades, save.selectedCar);
 
     const pips = document.createElement('div');
     pips.className = 'upgrade-pips';
@@ -145,6 +229,7 @@ function renderUpgradeGrid(): void {
           sim.setUpgrades(save.upgrades);
           goBank.textContent = `₵ ${save.credits.toLocaleString()}`;
           renderUpgradeGrid();
+          renderCars();
           syncTitleBest();
         }
       });
@@ -166,45 +251,47 @@ function showGameOver(snap: SimSnapshot): void {
   goEarned.textContent = `+₵ ${snap.stats.creditsEarned.toLocaleString()}`;
   goHighlights.textContent = `Near Misses: ${snap.stats.nearMisses} · Smashes: ${snap.stats.smashes} · Max Combo: x${snap.stats.maxCombo}`;
 
+  element('garage-kicker').textContent = 'RUN COMPLETE';
+  element('run-summary').classList.remove('hidden');
+  goHighlights.classList.remove('hidden');
+  element('death-cause').textContent = snap.deathCause ?? '';
+  element('garage-missions').textContent = snap.missions.map(m => `${m.completed ? '✓' : '○'} ${m.label}: ${Math.floor(m.progress)}/${m.target} · ${m.completed ? '+' : 'reward '}₵${m.reward}`).join(' • ');
+  renderCars();
   renderUpgradeGrid();
   hudEl.classList.add('hidden');
   gameoverOverlay.classList.remove('hidden');
 }
 
 function startRace(): void {
+  inputController.clear();
+  audio.setPaused(false);
   audio.unlock();
+  pauseOverlay.classList.add('hidden');
+  tutorialStep = save.tutorialSeen ? 3 : 0;
   calloutLayer.innerHTML = '';
   sim.setUpgrades(save.upgrades);
-  sim.startRun();
+  sim.setCar(save.selectedCar);
+  sim.startRun(undefined, save.runsStarted);
+  tutorialStartX = sim.getSnapshot().player.x;
+  save = { ...save, runsStarted: save.runsStarted + 1 };
+  writeSave(save);
   lastPhase = 'playing';
   titleOverlay.classList.add('hidden');
   gameoverOverlay.classList.add('hidden');
   hudEl.classList.remove('hidden');
 }
 
-function buildInput(): InputState {
-  let keySteer = 0;
-  if (keys.has('ArrowLeft') || keys.has('KeyA')) keySteer -= 1;
-  if (keys.has('ArrowRight') || keys.has('KeyD')) keySteer += 1;
-
-  const steer = keySteer !== 0 ? keySteer : touchSteer;
-  const drift =
-    touchDrift ||
-    keys.has('ShiftLeft') ||
-    keys.has('ShiftRight') ||
-    keys.has('ArrowDown') ||
-    keys.has('KeyS');
-  const nitro =
-    touchNitro || keys.has('Space') || keys.has('ArrowUp') || keys.has('KeyW');
-
-  return { steer, drift, nitro };
-}
-
 function handleSimEvents(events: readonly SimEvent[]): void {
   audio.handleEvents(events);
   for (const ev of events) {
     if (ev.type === 'nearMiss') {
-      pushCallout(`NEAR MISS! +${ev.points}`, 'default');
+      pushCallout(`${ev.tier}! +${ev.points}`, 'default');
+    } else if (ev.type === 'nitroWarning') {
+      pushCallout('NITRO ENDING — FIND A GAP!', 'danger');
+    } else if (ev.type === 'driftRelease') {
+      pushCallout(ev.nitro > 0 ? `CLEAN DRIFT! +${Math.round(ev.nitro)} NITRO` : 'CLEAN DRIFT! COMBO +1');
+    } else if (ev.type === 'missionComplete') {
+      pushCallout(`MISSION! +₵${ev.reward}`, 'smash');
     } else if (ev.type === 'smash') {
       pushCallout(`SMASH! +${ev.points}`, 'smash');
     } else if (ev.type === 'boostPad') {
@@ -225,7 +312,7 @@ function updateHud(snap: SimSnapshot): void {
   hudDist.textContent = `${Math.floor(snap.stats.distance).toLocaleString()} m`;
   hudZone.textContent = ZONE_PALETTES[snap.zoneIndex % ZONE_PALETTES.length].name;
   hudSpeed.textContent = String(Math.round(p.speed * 3.6));
-  hudCredits.textContent = `₵ ${(save.credits + snap.stats.creditsEarned).toLocaleString()}`;
+  hudCredits.textContent = `RUN ₵ ${snap.stats.creditsEarned.toLocaleString()}`;
 
   if (snap.combo > 1) {
     hudCombo.textContent = `x${snap.combo}`;
@@ -233,6 +320,12 @@ function updateHud(snap: SimSnapshot): void {
   } else {
     hudCombo.classList.add('hidden');
   }
+
+  element('combo-decay').style.width = `${snap.comboTimer / COMBO_DURATION * 100}%`;
+  missionHud.textContent = snap.missions.map(m => `${m.completed ? '✓' : '○'} ${m.label} ${Math.floor(m.progress)}/${m.target}`).join(' · ');
+  const cues = ['1 / 3 · STEER: drag left/right or A / D. You accelerate automatically.', '2 / 3 · DRIFT: hold DRIFT / Shift while steering. Straighten to finish!', '3 / 3 · NITRO: tap NITRO / Space, then hit a target to smash it!'];
+  onboarding.classList.toggle('hidden', tutorialStep === 3);
+  element('onboarding-cue').textContent = cues[tutorialStep] ?? '';
 
   // Shield pips
   if (hudShields.childElementCount !== p.maxShields) {
@@ -251,96 +344,59 @@ function updateHud(snap: SimSnapshot): void {
   // Nitro bar
   const pct = Math.max(0, Math.min(100, (p.nitro / p.nitroCapacity) * 100));
   const ready = p.nitro >= NITRO_MIN_ACTIVATE && !p.nitroActive;
+  element('nitro-threshold').style.left = `${nitroThresholdPercent(p.nitroCapacity)}%`;
+  const ending = p.nitroActive && p.nitroRemaining <= 1.2;
+  hudNitroStatus.classList.toggle('ending', ending);
+  hudNitroFill.parentElement?.classList.toggle('ending', ending);
+  btnNitro.classList.toggle('ending', ending);
   hudNitroFill.style.width = `${pct.toFixed(1)}%`;
   hudNitroFill.classList.toggle('ready', ready);
   hudNitroFill.classList.toggle('active', p.nitroActive);
 
   hudNitroStatus.classList.toggle('ready', ready);
   hudNitroStatus.classList.toggle('active', p.nitroActive);
-  hudNitroStatus.textContent = p.nitroActive ? 'OVERDRIVE!' : ready ? 'READY' : 'CHARGE';
+  hudNitroStatus.textContent = ending ? 'ENDING!' : p.nitroActive ? 'OVERDRIVE!' : ready ? 'READY' : 'CHARGE';
 
   btnNitro.classList.toggle('ready', ready);
   btnNitro.classList.toggle('active', p.nitroActive);
 }
 
-// Event listeners
 btnPlay.addEventListener('click', startRace);
 btnRaceAgain.addEventListener('click', startRace);
 btnMute.addEventListener('click', toggleMute);
 btnTitleMute.addEventListener('click', toggleMute);
+element('btn-garage').addEventListener('click', openGarage);
+element('btn-garage-title').addEventListener('click', toTitle);
+element('btn-pause-title').addEventListener('click', toTitle);
+element('btn-pause').addEventListener('click', () => setPaused(true));
+element('btn-resume').addEventListener('click', () => setPaused(false));
+element('btn-restart').addEventListener('click', startRace);
 
-window.addEventListener('keydown', (e) => {
-  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) {
+window.addEventListener('keydown', e => {
+  const phase = sim.getSnapshot().phase;
+  if (e.code === 'Escape' || e.code === 'KeyP') {
     e.preventDefault();
+    if (!e.repeat && (phase === 'playing' || phase === 'paused')) setPaused(phase === 'playing');
+    return;
   }
-  audio.unlock();
-  keys.add(e.code);
-
-  // Quick Enter/Space start from Title or Game Over
-  if (e.code === 'Enter') {
-    const phase = sim.getSnapshot().phase;
-    if (phase === 'title' || phase === 'gameover') {
-      startRace();
-    }
+  if (phase === 'playing') {
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault();
+    audio.unlock();
+    inputController.keys.add(e.code);
   }
+  if (e.code === 'Enter' && !e.repeat && e.target === document.body && (phase === 'title' || phase === 'gameover')) startRace();
 });
-
-window.addEventListener('keyup', (e) => {
-  keys.delete(e.code);
+window.addEventListener('keyup', e => inputController.keys.delete(e.code));
+function autoPause(): void {
+  inputController.clear();
+  if (sim.getSnapshot().phase === 'playing') setPaused(true);
+  audio.setPaused(true);
+}
+window.addEventListener('blur', autoPause);
+document.addEventListener('visibilitychange', () => { if (document.hidden) autoPause(); });
+window.addEventListener('focus', () => {
+  if (!document.hidden && sim.getSnapshot().phase !== 'paused') audio.setPaused(false);
 });
-
-// Touch / Pointer drag steering on the WebGL canvas
-webglCanvas.addEventListener('pointerdown', (e) => {
-  audio.unlock();
-  if (sim.getSnapshot().phase !== 'playing') return;
-  activeDragPointerId = e.pointerId;
-  dragLastX = e.clientX;
-  webglCanvas.setPointerCapture(e.pointerId);
-});
-
-webglCanvas.addEventListener('pointermove', (e) => {
-  if (activeDragPointerId !== e.pointerId) return;
-  const dx = e.clientX - dragLastX;
-  dragLastX = e.clientX;
-  const sensitivity = Math.max(40, window.innerWidth * 0.14);
-  touchSteer = Math.max(-1, Math.min(1, touchSteer + dx / sensitivity));
-});
-
-const releaseDrag = (e: PointerEvent) => {
-  if (activeDragPointerId === e.pointerId) {
-    activeDragPointerId = null;
-    touchSteer = 0;
-  }
-};
-webglCanvas.addEventListener('pointerup', releaseDrag);
-webglCanvas.addEventListener('pointercancel', releaseDrag);
-
-// Ergonomic mobile DRIFT & NITRO buttons
-btnDrift.addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  audio.unlock();
-  touchDrift = true;
-  btnDrift.classList.add('pressed');
-});
-const releaseDrift = () => {
-  touchDrift = false;
-  btnDrift.classList.remove('pressed');
-};
-btnDrift.addEventListener('pointerup', releaseDrift);
-btnDrift.addEventListener('pointercancel', releaseDrift);
-btnDrift.addEventListener('pointerleave', releaseDrift);
-
-btnNitro.addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  audio.unlock();
-  touchNitro = true;
-});
-const releaseNitro = () => {
-  touchNitro = false;
-};
-btnNitro.addEventListener('pointerup', releaseNitro);
-btnNitro.addEventListener('pointercancel', releaseNitro);
-btnNitro.addEventListener('pointerleave', releaseNitro);
 
 // Resize handling
 function handleResize(): void {
@@ -356,8 +412,8 @@ syncTitleBest();
 
 // Expose read-only inspection hook for automated E2E verification
 (window as unknown as Record<string, unknown>).__NEON_DRIFT__ = {
-  getSnapshot: () => sim.getSnapshot(),
-  getSave: () => save,
+  getSnapshot: () => structuredClone(sim.getSnapshot()),
+  getSave: () => structuredClone(save),
 };
 
 // Main loop
@@ -366,15 +422,13 @@ function frame(now: number): void {
   const rawDt = Math.min(0.1, Math.max(0, (now - lastTime) / 1000));
   lastTime = now;
 
-  // Gently decay touch steer toward 0 when finger stops moving so car doesn't stay stuck
-  if (activeDragPointerId !== null) {
-    touchSteer *= Math.pow(0.08, rawDt);
-    if (Math.abs(touchSteer) < 0.02) touchSteer = 0;
-  }
-
-  const input = buildInput();
+  const input = inputController.read();
   const events = sim.step(rawDt, input);
   const snap = sim.getSnapshot();
+
+  if (tutorialStep < 3 && (snap.phase === 'playing' || events.length > 0)) {
+    setTutorialStep(advanceTutorial(tutorialStep, snap.player.x - tutorialStartX, events));
+  }
 
   if (events.length > 0) {
     handleSimEvents(events);
@@ -382,15 +436,16 @@ function frame(now: number): void {
 
   if (snap.phase === 'playing') {
     updateHud(snap);
-  } else if (snap.phase === 'gameover' && lastPhase === 'playing') {
+  } else if (snap.phase === 'gameover' && lastPhase !== 'gameover') {
     showGameOver(snap);
   }
   lastPhase = snap.phase;
 
   audio.update(rawDt, snap.phase, snap.player.speed * 3.6, snap.player.drifting, snap.player.nitroActive);
-  sceneRenderer.render(snap, rawDt);
+  const visualDt = snap.phase === 'paused' ? 0 : snap.phase === 'crashing' ? rawDt * 0.15 : rawDt;
+  sceneRenderer.render(snap, visualDt);
   speedLines.render(
-    rawDt,
+    visualDt,
     snap.player.speed * 3.6,
     snap.player.nitroActive,
     snap.flashColor,

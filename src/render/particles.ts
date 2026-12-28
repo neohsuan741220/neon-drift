@@ -20,6 +20,7 @@ interface Shockwave {
   mat: THREE.MeshBasicMaterial;
   life: number;
   maxLife: number;
+  opacity: number;
 }
 
 const MAX_PARTICLES = 260;
@@ -131,6 +132,14 @@ export class ParticleSystem {
     }
   }
 
+  public emitCoinSparkle(x: number, z: number): void {
+    for (let i = 0; i < 7; i++) {
+      const angle = i / 7 * Math.PI * 2;
+      this.spawnOne(x + Math.cos(angle) * 0.4, 0.85, z + Math.sin(angle) * 0.4,
+        -Math.cos(angle), 2.5, -Math.sin(angle), 0.22, 0.38, 0xffd24c);
+    }
+  }
+
   public emitExplosion(x: number, z: number, hexColor: number, count = 34): void {
     for (let i = 0; i < count; i++) {
       const angle = (i / count) * Math.PI * 2 + Math.random() * 0.4;
@@ -150,11 +159,11 @@ export class ParticleSystem {
     this.spawnShockwave(x, z, hexColor);
   }
 
-  public spawnShockwave(x: number, z: number, hexColor: number): void {
+  public spawnShockwave(x: number, z: number, hexColor: number, opacity = 0.85): void {
     const mat = new THREE.MeshBasicMaterial({
       color: hexColor,
       transparent: true,
-      opacity: 0.85,
+      opacity,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       depthWrite: false,
@@ -163,7 +172,7 @@ export class ParticleSystem {
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(x, 0.25, z);
     this.group.add(mesh);
-    this.shockwaves.push({ mesh, mat, life: 0.45, maxLife: 0.45 });
+    this.shockwaves.push({ mesh, mat, life: 0.45, maxLife: 0.45, opacity });
   }
 
   public update(dt: number, roadSpeed: number): void {
@@ -211,7 +220,7 @@ export class ParticleSystem {
         const progress = 1 - sw.life / sw.maxLife;
         const scale = 1 + progress * 9.5;
         sw.mesh.scale.set(scale, scale, 1);
-        sw.mat.opacity = (1 - progress) * 0.85;
+        sw.mat.opacity = (1 - progress) * sw.opacity;
       }
     }
   }

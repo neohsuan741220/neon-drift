@@ -6,7 +6,8 @@ import { chromium } from 'playwright';
 const TARGET_URL = process.env.TARGET_URL || '';
 const PORT = 4179;
 const LOCAL_URL = `http://127.0.0.1:${PORT}/`;
-const SHOT_DIR = '/workspace';
+const SHOT_DIR = process.env.SHOT_DIR || '/tmp/neon-overdrive-e2e';
+fs.mkdirSync(SHOT_DIR, { recursive: true });
 
 function findCachedChromium() {
   const cacheDir = path.join(process.env.HOME || '/home/box', '.cache', 'ms-playwright');
@@ -149,6 +150,16 @@ async function run() {
     console.log('Desktop HUD font check:', fontCheck);
     if (!fontCheck.ok) throw new Error(`HUD font < 11px: ${JSON.stringify(fontCheck)}`);
 
+    await page.keyboard.press('Escape');
+    const paused = await page.evaluate(() => window.__NEON_DRIFT__.getSnapshot());
+    await page.waitForTimeout(300);
+    const frozen = await page.evaluate(() => window.__NEON_DRIFT__.getSnapshot());
+    if (paused.phase !== 'paused' || paused.time !== frozen.time || paused.stats.distance !== frozen.stats.distance) throw new Error('Pause did not freeze simulation');
+    await page.click('#btn-resume');
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    if (await page.evaluate(() => window.__NEON_DRIFT__.getSnapshot().phase) !== 'paused') throw new Error('Blur did not pause');
+    await page.click('#btn-resume');
+
     // Steer + Drift
     await page.keyboard.down('ShiftLeft');
     await page.keyboard.down('ArrowRight');
@@ -249,15 +260,48 @@ async function run() {
     console.log('Mobile touch buttons visible:', { driftVisible, nitroVisible });
     if (!driftVisible || !nitroVisible) throw new Error('Mobile touch controls not visible');
 
-    // Simulate horizontal drag + drift hold
-    await mPage.mouse.move(195, 420);
-    await mPage.mouse.down();
-    await mPage.mouse.move(280, 420, { steps: 6 });
-    await mPage.waitForTimeout(450);
-    if (!TARGET_URL) {
-      await mPage.screenshot({ path: path.join(SHOT_DIR, 'neon-drift-mobile-play.png') });
+    // Two actual touch contacts: steering owns id 1, DRIFT owns id 2.
+    const cdp = await mobileCtx.newCDPSession(mPage);
+    const driftBox = await mPage.locator('#btn-drift').boundingBox();
+    const nitroBox = await mPage.locator('#btn-nitro').boundingBox();
+    if (!driftBox || !nitroBox) throw new Error('Missing touch bounds');
+    const steering = { id: 1, x: 80, y: 490 };
+    const drifting = { id: 2, x: driftBox.x + driftBox.width / 2, y: driftBox.y + driftBox.height / 2 };
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [steering] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [steering, drifting] });
+    const shifted = { ...steering, x: 105 };
+    const slidOff = { ...drifting, y: drifting.y - 125 };
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [shifted, slidOff] });
+    await mPage.waitForTimeout(300);
+    const touchSnap = await mPage.evaluate(() => window.__NEON_DRIFT__.getSnapshot());
+    if (!touchSnap.player.drifting || touchSnap.player.x <= 0) throw new Error('Simultaneous steering + captured DRIFT failed');
+    if (!(await mPage.locator('#btn-drift').getAttribute('class')).includes('pressed')) throw new Error('Drift released when thumb slid off');
+    // Drop only the drift thumb, keeping steering. Then use the same thumb for Nitro.
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [shifted] });
+    const nitroTouch = { id: 3, x: nitroBox.x + nitroBox.width / 2, y: nitroBox.y + nitroBox.height / 2 };
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [shifted, nitroTouch] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [shifted, { ...nitroTouch, y: nitroTouch.y - 120 }] });
+    await mPage.waitForTimeout(100);
+    if (!(await mPage.evaluate(() => window.__NEON_DRIFT__.getSnapshot().player.nitroActive))) throw new Error('Simultaneous steering + Nitro failed');
+    if (!TARGET_URL) await mPage.screenshot({ path: path.join(SHOT_DIR, 'neon-drift-mobile-play.png') });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await mPage.tap('#btn-pause');
+    await mPage.tap('#btn-pause-title');
+    await mPage.tap('#btn-garage');
+    if (await mPage.locator('.car-card').count() !== 3) throw new Error('Missing selectable cars');
+    const card = mPage.locator('.garage-card');
+    const beforeScroll = await card.evaluate(el => el.scrollTop);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 4, x: 185, y: 640 }] });
+    for (const y of [580, 510, 440, 370, 300, 230]) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ id: 4, x: 185, y }] });
+      await mPage.waitForTimeout(30);
     }
-    await mPage.mouse.up();
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await mPage.waitForTimeout(200);
+    if (await card.evaluate(el => el.scrollTop) <= beforeScroll) throw new Error('Garage native touch scrolling failed');
+    await mPage.locator('#btn-garage-title').scrollIntoViewIfNeeded();
+    await mPage.tap('#btn-garage-title');
+    await mPage.tap('#btn-play');
 
     const mVariance = await checkCanvasVariance(mPage);
     console.log('Mobile play canvas check:', mVariance);

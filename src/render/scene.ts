@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { roadVerticalFov } from './camera';
+import type { CarId, GamePhase } from '../sim/types';
+import { disposeOwnedRig, disposeEntityGeometry } from './resources';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -44,6 +47,9 @@ export class NeonSceneRenderer {
   private camRoll = 0;
   private camFov = 64;
   private sparkAccum = 0;
+  private carId: CarId = 'apex';
+  private previousTime = -1;
+  private previousPhase: GamePhase = 'title';
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -54,7 +60,7 @@ export class NeonSceneRenderer {
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.toneMappingExposure = 0.95;
 
     this.scene = new THREE.Scene();
     this.scene.background = this.currentFog.clone();
@@ -64,14 +70,14 @@ export class NeonSceneRenderer {
     this.camera.position.set(0, 3.6, 8.2);
 
     // Rich synthwave lighting
-    this.hemiLight = new THREE.HemisphereLight(0x66e0ff, 0x260c3a, 1.35);
+    this.hemiLight = new THREE.HemisphereLight(0xbdd7ed, 0x292038, 1.65);
     this.scene.add(this.hemiLight);
 
-    this.dirLight = new THREE.DirectionalLight(0xffb8e6, 1.65);
+    this.dirLight = new THREE.DirectionalLight(0xffd6bd, 2.0);
     this.dirLight.position.set(8, 22, 16);
     this.scene.add(this.dirLight);
 
-    const rimLight = new THREE.DirectionalLight(0x00f0ff, 1.1);
+    const rimLight = new THREE.DirectionalLight(0x78a9ce, 0.65);
     rimLight.position.set(-14, 10, -20);
     this.scene.add(rimLight);
 
@@ -90,9 +96,9 @@ export class NeonSceneRenderer {
       const renderPass = new RenderPass(this.scene, this.camera);
       const bloomPass = new UnrealBloomPass(
         new THREE.Vector2(window.innerWidth || 800, window.innerHeight || 450),
-        0.58,
         0.42,
-        0.34
+        0.3,
+        1.05
       );
       composer.addPass(renderPass);
       composer.addPass(bloomPass);
@@ -113,6 +119,8 @@ export class NeonSceneRenderer {
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
+    this.camFov = roadVerticalFov(this.camera.aspect, 64);
+    this.camera.fov = this.camFov;
     this.camera.updateProjectionMatrix();
 
     if (this.composer && this.bloomPass) {
@@ -123,6 +131,21 @@ export class NeonSceneRenderer {
   }
 
   public render(snap: SimSnapshot, dt: number): void {
+    if (snap.time < this.previousTime || (snap.phase === 'playing' && (this.previousPhase === 'title' || this.previousPhase === 'gameover'))) {
+      for (const map of [this.trafficMeshes, this.orbMeshes, this.padMeshes, this.gateMeshes]) {
+        for (const mesh of map.values()) { this.scene.remove(mesh); disposeEntityGeometry(mesh); }
+        map.clear();
+      }
+    }
+    this.previousTime = snap.time;
+    this.previousPhase = snap.phase;
+    if (this.carId !== snap.carId) {
+      this.scene.remove(this.playerRig.root);
+      disposeOwnedRig(this.playerRig.root);
+      this.carId = snap.carId;
+      this.playerRig = createPlayerCarRig(snap.carId);
+      this.scene.add(this.playerRig.root);
+    }
     const palette = ZONE_PALETTES[snap.zoneIndex % ZONE_PALETTES.length];
     this.targetPrimary.setHex(palette.primaryHex);
     this.targetSecondary.setHex(palette.secondaryHex);
@@ -139,7 +162,7 @@ export class NeonSceneRenderer {
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(this.currentFog);
     }
-    this.hemiLight.color.copy(this.currentPrimary);
+
 
     // Update world scrolling & skyline
     this.worldRig.update(
@@ -197,9 +220,9 @@ export class NeonSceneRenderer {
       } else if (ev.type === 'crash') {
         this.particles.emitExplosion(p.x, 0, 0xff2e4c, 46);
       } else if (ev.type === 'nitroStart') {
-        this.particles.spawnShockwave(p.x, 1.5, 0x00f0ff);
+        this.particles.spawnShockwave(p.x, 1.5, 0x00f0ff, 0.55);
       } else if (ev.type === 'orb') {
-        this.particles.emitExplosion(ev.x, ev.z, 0xffd24c, 8);
+        this.particles.emitCoinSparkle(ev.x, ev.z);
       }
     }
 
@@ -225,7 +248,7 @@ export class NeonSceneRenderer {
     if (snap.phase === 'title') {
       // Cinematic low-angle showcase orbit around the cruising supercar
       const sway = Math.sin(snap.time * 0.45) * 2.6;
-      const targetFov = isPortrait ? 72 : 62;
+      const targetFov = roadVerticalFov(this.camera.aspect, 62);
       this.camFov += (targetFov - this.camFov) * Math.min(1, dt * 4);
       this.camera.fov = this.camFov;
       this.camera.updateProjectionMatrix();
@@ -237,17 +260,17 @@ export class NeonSceneRenderer {
     }
 
     // Dynamic chase cam
-    const targetCamX = p.x * 0.72;
+    const targetCamX = p.x * (isPortrait ? 0.12 : 0.5);
     this.camX += (targetCamX - this.camX) * Math.min(1, dt * 9.5);
 
     const targetRoll = -p.roll * 0.48;
     this.camRoll += (targetRoll - this.camRoll) * Math.min(1, dt * 8.5);
 
     // FOV stretch (64° -> 86° during Nitro, slightly wider on portrait mobile so all 4 lanes stay readable!)
-    const baseFov = isPortrait ? 74 : 64;
+    const baseFov = 64;
     const speedExtra = Math.min(8, Math.max(0, (p.speed - 62) * 0.22));
     const nitroExtra = p.nitroActive ? 16 : p.boostTimer > 0 ? 7 : 0;
-    const targetFov = Math.min(92, baseFov + speedExtra + nitroExtra);
+    const targetFov = roadVerticalFov(this.camera.aspect, Math.min(88, baseFov + speedExtra + nitroExtra)) + (snap.phase === 'crashing' ? -3 : 0);
     this.camFov += (targetFov - this.camFov) * Math.min(1, dt * 7.5);
     this.camera.fov = this.camFov;
     this.camera.updateProjectionMatrix();
@@ -257,11 +280,11 @@ export class NeonSceneRenderer {
     const sx = shakeAmt > 0 ? Math.sin(snap.time * 93) * shakeAmt : 0;
     const sy = shakeAmt > 0 ? Math.cos(snap.time * 117) * shakeAmt * 0.75 : 0;
 
-    const camY = isPortrait ? 4.35 : 3.35;
-    const camZ = isPortrait ? 10.6 : 7.75 - (p.nitroActive ? 0.45 : 0);
+    const camY = isPortrait ? 5.2 : 3.35;
+    const camZ = isPortrait ? 12.8 : 7.75 - (p.nitroActive ? 0.45 : 0);
 
     this.camera.position.set(this.camX + sx, camY + sy, camZ);
-    this.camera.lookAt(p.x * 0.42, 1.05, -24);
+    this.camera.lookAt(p.x * (isPortrait ? 0.08 : 0.3), 1.05, -24);
     this.camera.rotation.z += this.camRoll;
   }
 
@@ -280,6 +303,7 @@ export class NeonSceneRenderer {
     for (const [id, mesh] of this.trafficMeshes) {
       if (!alive.has(id)) {
         this.scene.remove(mesh);
+        disposeEntityGeometry(mesh);
         this.trafficMeshes.delete(id);
       }
     }
@@ -301,6 +325,7 @@ export class NeonSceneRenderer {
     for (const [id, mesh] of this.orbMeshes) {
       if (!alive.has(id)) {
         this.scene.remove(mesh);
+        disposeEntityGeometry(mesh);
         this.orbMeshes.delete(id);
       }
     }
@@ -321,6 +346,7 @@ export class NeonSceneRenderer {
     for (const [id, mesh] of this.padMeshes) {
       if (!alive.has(id)) {
         this.scene.remove(mesh);
+        disposeEntityGeometry(mesh);
         this.padMeshes.delete(id);
       }
     }
@@ -341,6 +367,7 @@ export class NeonSceneRenderer {
     for (const [id, mesh] of this.gateMeshes) {
       if (!alive.has(id)) {
         this.scene.remove(mesh);
+        disposeEntityGeometry(mesh);
         this.gateMeshes.delete(id);
       }
     }

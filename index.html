@@ -25,6 +25,7 @@
               <span id="hud-score" class="score-value">0</span>
               <span id="hud-combo" class="combo-pill hidden">x2</span>
             </div>
+            <div class="combo-track" aria-label="Combo time remaining"><div id="combo-decay"></div></div>
             <div class="sub-row">
               <span id="hud-dist" class="sub-stat">0 m</span>
               <span class="dot">·</span>
@@ -39,11 +40,17 @@
             </div>
             <div class="right-bottom-row">
               <span id="hud-credits" class="credits-pill">₵ 0</span>
+              <button id="btn-pause" class="icon-btn" type="button" aria-label="Pause">Ⅱ</button>
               <button id="btn-mute" class="icon-btn" type="button" aria-label="Toggle Mute">SFX ON</button>
             </div>
           </div>
         </div>
 
+        <div id="mission-hud" class="mission-hud"></div>
+        <div id="onboarding" class="onboarding hidden">
+          <span id="onboarding-cue" aria-live="polite"></span>
+          <button id="btn-skip-tutorial" type="button" aria-label="Skip onboarding">SKIP</button>
+        </div>
         <div id="callout-layer" class="callout-layer" aria-live="polite"></div>
 
         <div class="hud-bottom">
@@ -59,7 +66,7 @@
               </div>
               <div class="nitro-track">
                 <div id="hud-nitro-fill" class="nitro-fill"></div>
-                <div class="nitro-threshold"></div>
+                <div id="nitro-threshold" class="nitro-threshold"></div>
               </div>
             </div>
           </div>
@@ -83,29 +90,38 @@
           <h1 class="game-title">NEON<span>OVERDRIVE</span></h1>
           <p class="title-tagline">Drift to charge Nitro. Smash traffic in Overdrive.</p>
           <button id="btn-play" class="cta-btn" type="button">PLAY</button>
+          <button id="btn-garage" class="icon-btn" type="button">GARAGE</button>
         </div>
 
         <div class="controls-bar">
-          <span class="desktop-hint">A / D or ← / → Steer · Hold SHIFT / ↓ Drift · SPACE / ↑ Nitro</span>
+          <span class="desktop-hint">A / D or ← / → Steer · Hold SHIFT / ↓ Drift · SPACE / ↑ Nitro · Esc / P Pause</span>
           <span class="mobile-hint">Drag Left/Right to Steer · Hold DRIFT · Tap NITRO</span>
         </div>
       </div>
 
+      <div id="pause-overlay" class="overlay pause-overlay hidden" role="dialog" aria-modal="true" aria-label="Paused">
+        <div class="pause-card"><h2>PAUSED</h2><p>Take a breath. Your run is waiting.</p>
+          <button id="btn-resume" class="cta-btn small" type="button">RESUME</button>
+          <button id="btn-restart" class="icon-btn" type="button">RESTART</button>
+          <button id="btn-pause-title" class="icon-btn" type="button">TITLE</button>
+          <p>Restart or Title ends this run without banking earnings.</p>
+        </div>
+      </div>
       <!-- Garage / End-of-Run Overlay -->
       <div id="gameover-overlay" class="overlay gameover-overlay hidden">
         <div class="garage-card">
           <div class="garage-header">
             <div>
-              <div class="garage-kicker">RUN COMPLETE</div>
+              <div id="garage-kicker" class="garage-kicker">RUN COMPLETE</div>
               <h2 class="garage-title">GARAGE &amp; UPGRADES</h2>
             </div>
             <div class="bank-box">
-              <span class="label">BANK</span>
+              <span class="label">BANKED CREDITS</span>
               <span id="go-bank" class="bank-value">₵ 0</span>
             </div>
           </div>
 
-          <div class="summary-grid">
+          <div id="run-summary" class="summary-grid">
             <div class="stat-tile">
               <span class="label">SCORE</span>
               <span id="go-score" class="stat-big">0</span>
@@ -119,17 +135,21 @@
               <span id="go-dist" class="stat-big">0 m</span>
             </div>
             <div class="stat-tile">
-              <span class="label">EARNED</span>
+              <span class="label">RUN EARNINGS</span>
               <span id="go-earned" class="stat-big gold">+₵ 0</span>
             </div>
           </div>
 
+          <p id="death-cause" class="highlights-line"></p>
           <div class="highlights-line" id="go-highlights">Near Misses: 0 · Smashes: 0 · Max Combo: x1</div>
 
+          <div id="garage-missions" class="garage-missions"></div>
+          <div id="car-grid" class="car-grid"></div>
           <div id="upgrade-grid" class="upgrade-grid"></div>
 
           <div class="garage-actions">
             <button id="btn-race-again" class="cta-btn small" type="button">RACE AGAIN</button>
+            <button id="btn-garage-title" class="icon-btn" type="button">TITLE</button>
           </div>
         </div>
       </div>

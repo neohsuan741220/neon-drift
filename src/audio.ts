@@ -13,7 +13,11 @@ export class NeonAudioEngine {
 
   private muted = false;
   private unlocked = false;
-  private bassStepAccum = 0;
+  private nextBassTime = 0;
+  private paused = false;
+  private previousSpeed = 0;
+  private gear = 0;
+  private shiftUntil = 0;
   private bassStepIndex = 0;
 
   constructor(initialMuted: boolean) {
@@ -31,7 +35,18 @@ export class NeonAudioEngine {
     }
   }
 
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (!this.ctx) return;
+    if (paused) void this.ctx.suspend().catch(() => {});
+    else {
+      this.nextBassTime = this.ctx.currentTime;
+      void this.ctx.resume().catch(() => {});
+    }
+  }
+
   public unlock(): void {
+    if (this.paused) return;
     if (this.unlocked) {
       if (this.ctx && this.ctx.state === 'suspended') {
         void this.ctx.resume();
@@ -125,15 +140,21 @@ export class NeonAudioEngine {
     if (!this.ctx || !this.engineOsc || !this.engineSub || !this.engineFilter || !this.engineGain) {
       return;
     }
+    if (this.paused || phase === 'paused') return;
     const now = this.ctx.currentTime;
     const playing = phase === 'playing';
 
     const normSpeed = Math.max(0, Math.min(1.6, (speedKmh - 160) / 260));
-    const targetFreq = 62 + normSpeed * 92 + (nitroActive ? 42 : 0);
+    const gear = Math.min(6, Math.floor(speedKmh / 65));
+    if (gear !== this.gear) { this.shiftUntil = now + 0.12; this.gear = gear; }
+    const load = Math.max(-1, Math.min(1, (speedKmh - this.previousSpeed) / Math.max(dt, 0.001) / 90));
+    this.previousSpeed = speedKmh;
+    const rpm = (speedKmh % 65) / 65;
+    const targetFreq = (55 + rpm * 65 + gear * 8 + load * 12 + (nitroActive ? 28 : 0)) * (now < this.shiftUntil ? 0.78 : 1);
     this.engineOsc.frequency.setTargetAtTime(targetFreq, now, 0.05);
-    this.engineSub.frequency.setTargetAtTime(targetFreq * 0.5, now, 0.05);
+    this.engineSub.frequency.setTargetAtTime(targetFreq * (nitroActive ? 1.5 : 0.5), now, 0.05);
     this.engineFilter.frequency.setTargetAtTime(
-      nitroActive ? 980 : 280 + normSpeed * 380,
+      nitroActive ? 980 : 280 + normSpeed * 380 + Math.max(0, load) * 240,
       now,
       0.06
     );
@@ -144,22 +165,24 @@ export class NeonAudioEngine {
       this.driftFilter.frequency.setTargetAtTime(nitroActive ? 2100 : 1450, now, 0.05);
     }
 
-    // Subtle 128 BPM synthwave driving bassline pulse while racing
+    // Original eight-bar bass arrangement, scheduled against the audio clock.
     if (playing && !this.muted) {
-      this.bassStepAccum += dt;
-      const stepSec = 60 / 128 / 2; // 8th notes
-      if (this.bassStepAccum >= stepSec) {
-        this.bassStepAccum -= stepSec;
-        this.playBassNote(this.bassStepIndex++, nitroActive);
+      if (this.nextBassTime < now) this.nextBassTime = now;
+      while (this.nextBassTime < now + 0.1) {
+        this.playBassNote(this.bassStepIndex++, nitroActive, this.nextBassTime);
+        this.nextBassTime += 60 / 128 / 2;
       }
-    }
+    } else this.nextBassTime = now;
   }
 
-  private playBassNote(step: number, nitroActive: boolean): void {
+  private playBassNote(step: number, nitroActive: boolean, now: number): void {
     if (!this.ctx || !this.masterGain) return;
-    const notes = [55, 55, 65.41, 55, 73.42, 73.42, 82.41, 65.41];
-    const freq = notes[step % notes.length] * (nitroActive ? 1.122 : 1.0);
-    const now = this.ctx.currentTime;
+    const bar = Math.floor(step / 8) % 8;
+    const beat = step % 8;
+    const roots = [0, 0, 5, 3, 0, 7, 5, 10];
+    const contours = [[0, 12, 0, 7, 0, 0, 10, 7], [0, 0, 7, 12, 0, 10, 7, 3]];
+    if (!nitroActive && (beat === 3 || (bar % 2 === 1 && beat === 6))) return;
+    const freq = 49 * Math.pow(2, (roots[bar] + contours[bar % 2][beat]) / 12);
 
     const osc = this.ctx.createOscillator();
     const filter = this.ctx.createBiquadFilter();
@@ -201,10 +224,21 @@ export class NeonAudioEngine {
           this.playChime(420, 840, 0.12, 0.18);
           break;
         case 'shieldBreak':
-          this.playExplosion(0.36, 95);
+          this.playChime(1800, 140, 0.32, 0.3);
+          this.playChime(1250, 260, 0.22, 0.22);
           break;
         case 'crash':
-          this.playExplosion(0.55, 62);
+          this.playExplosion(0.65, 62);
+          this.playChime(180, 32, 0.6, 0.3);
+          break;
+        case 'nitroWarning':
+          for (let i = 0; i < 4; i++) this.playChime(900 - i * 90, 650 - i * 70, 0.09, 0.2, i * 0.28);
+          break;
+        case 'driftRelease':
+          this.playChime(360, 720, 0.16, 0.18);
+          break;
+        case 'missionComplete':
+          this.playChime(660, 1320, 0.3, 0.2);
           break;
         case 'zoneChange':
           this.playChime(587, 1174, 0.28, 0.18);
@@ -215,9 +249,9 @@ export class NeonAudioEngine {
     }
   }
 
-  private playChime(f0: number, f1: number, dur: number, vol: number): void {
+  private playChime(f0: number, f1: number, dur: number, vol: number, delay = 0): void {
     if (!this.ctx || !this.masterGain) return;
-    const now = this.ctx.currentTime;
+    const now = this.ctx.currentTime + delay;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'triangle';

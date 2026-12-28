@@ -26,7 +26,7 @@ body,
   background: #09071a;
   color: var(--text-main);
   font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
-  touch-action: none;
+  touch-action: auto;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -293,7 +293,7 @@ body,
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 30%;
+  left: 0;
   width: 2px;
   background: rgba(255, 255, 255, 0.75);
 }
@@ -743,4 +743,42 @@ body,
   .speed-value {
     font-size: 24px;
   }
+}
+
+#webgl-canvas, .touch-btn { touch-action: none; }
+.overlay, .garage-card { touch-action: pan-y; overflow-y: auto; overscroll-behavior: contain; }
+.garage-card { flex-shrink: 1; min-height: 0; }
+.garage-card > * { flex-shrink: 0; }
+.garage-actions { gap: 12px; }
+.icon-btn { min-height: 36px; }
+.pause-overlay { align-items: center; justify-content: center; background: #050410bb; backdrop-filter: blur(6px); }
+.pause-card { max-width: 380px; padding: 24px; display: grid; gap: 16px; text-align: center; background: #0b0d20; border: 1px solid var(--cyan); border-radius: 18px; }
+.pause-card p { font-size: 13px; color: var(--text-dim); }
+.combo-track { height: 3px; margin-top: 4px; background: #ffffff18; }
+#combo-decay { height: 100%; width: 0; background: var(--gold); }
+.mission-hud { position: absolute; top: 98px; left: 14px; max-width: 65%; font-size: 11px; color: #d8e4ef; text-shadow: 0 1px 4px black; }
+.onboarding { position: absolute; top: 34%; left: 10%; width: 80%; text-align: center; padding: 12px; border: 1px solid var(--cyan); border-radius: 12px; background: #070b20e8; font-size: 14px; }
+.car-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.car-card { padding: 12px; border: 1px solid var(--car-color); border-top: 5px solid var(--car-color); border-radius: 10px; display: flex; flex-direction: column; gap: 10px; background: #14182d; }
+.car-card p { font-size: 12px; line-height: 1.5; color: var(--text-dim); flex: 1; }
+.garage-missions { font-size: 12px; line-height: 1.5; color: var(--gold); }
+.ending { animation: nitroWarning .25s ease-in-out infinite alternate; }
+@keyframes nitroWarning { to { filter: brightness(1.65); box-shadow: 0 0 12px #ff385a; color: #ff8192; } }
+@media (max-width: 560px) {
+  .hud-top { gap: 5px; }
+  .hud-panel { padding: 7px; }
+  .hud-right .right-bottom-row { flex-wrap: wrap; justify-content: flex-end; max-width: 145px; gap: 4px; }
+  .zone-pill { font-size: 11px; letter-spacing: 0; }
+  .car-grid { grid-template-columns: 1fr; }
+  .mission-hud { top: 120px; max-width: 94%; }
+  .touch-controls { gap: 6px; }
+  .touch-btn { width: 70px; height: 70px; }
+  .speed-panel { min-width: 140px; max-width: 46%; }
+  .nitro-status { font-size: 11px; letter-spacing: 0; }
+}
+
+#btn-skip-tutorial { pointer-events: auto; margin-left: 12px; padding: 8px; border: 0; border-radius: 4px; background: transparent; color: var(--text-dim); font: inherit; font-size: 11px; cursor: pointer; }
+#btn-skip-tutorial:hover, #btn-skip-tutorial:focus-visible { color: var(--cyan); outline: 1px solid var(--cyan); }
+@media (min-width: 769px) {
+  .callout-layer { top: max(25%, 140px); }
 }
