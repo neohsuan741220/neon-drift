@@ -10,7 +10,15 @@ export interface UpgradeLevels {
 }
 
 export type CarId = 'apex' | 'razor' | 'titan';
-export type MissionKind = 'nearMisses' | 'driftReleases' | 'smashes' | 'distance';
+export type MissionKind =
+  | 'nearMisses'
+  | 'driftReleases'
+  | 'smashes'
+  | 'distance'
+  | 'rampsCleared'
+  | 'apexDrifts'
+  | 'sectorEventsSurvived';
+
 export interface RunMission {
   kind: MissionKind; label: string; target: number; reward: number; progress: number; completed: boolean;
 }
@@ -47,11 +55,13 @@ export interface TrafficCar {
   colorIndex: number;
   nearMissed: boolean;
   smashed: boolean;
+  overflown?: boolean;
 }
 
 export interface CreditOrb {
   id: number;
   x: number;
+  y: number;
   z: number;
   collected: boolean;
   phase: number;
@@ -65,12 +75,35 @@ export interface BoostPad {
   triggered: boolean;
 }
 
+export interface Ramp {
+  id: number;
+  x: number;
+  z: number;
+  width: number;
+  length: number;
+  triggered: boolean;
+}
+
 export interface LaserGate {
   id: number;
-  x: number;      // center x
+  x: number;      // center x of active laser barrier
   z: number;
-  width: number;  // spans 1 or 2 lanes
+  width: number;  // spans 1..3 lanes
   smashed: boolean;
+  gapLane?: number;
+  gapX?: number;
+  isGauntlet?: boolean;
+}
+
+export type SectorEventKind = 'laser_gauntlet' | 'apex_rush';
+
+export interface SectorEventState {
+  kind: SectorEventKind;
+  title: string;
+  subtitle: string;
+  remaining: number;
+  duration: number;
+  scoreMultiplier: number;
 }
 
 export type SimEvent =
@@ -84,6 +117,13 @@ export type SimEvent =
   | { type: 'nitroEnd' }
   | { type: 'nitroWarning' }
   | { type: 'driftRelease'; nitro: number }
+  | { type: 'apexDrift'; x: number; z: number; points: number; combo: number }
+  | { type: 'rampLaunch'; x: number; z: number; vy: number }
+  | { type: 'overfly'; x: number; z: number; points: number; combo: number }
+  | { type: 'landingBoost'; x: number; z: number; airTime: number; points: number }
+  | { type: 'gateBreach'; x: number; z: number; points: number; combo: number }
+  | { type: 'sectorEventStart'; kind: SectorEventKind; title: string; subtitle: string; duration: number }
+  | { type: 'sectorEventComplete'; kind: SectorEventKind; title: string; bonus: number }
   | { type: 'missionComplete'; label: string; reward: number }
   | { type: 'zoneChange'; zoneIndex: number; zoneName: string };
 
@@ -141,13 +181,23 @@ export const ROAD_HALF_WIDTH = 6.4;
 export const PLAYER_MAX_X = 5.15;
 export const NITRO_MIN_ACTIVATE = 30;
 export const ZONE_DISTANCE = 1200;
+export const AIRBORNE_CLEARANCE_Y = 1.35;
+export const GRAVITY = 26;
+export const SECTOR_EVENT_INTERVAL = 600;
 
 export interface PlayerState {
   x: number;
+  y: number;
   vx: number;
+  vy: number;
+  airborne: boolean;
+  airTime: number;
+  landingBoostTimer: number;
+  landingBounce: number;
+  apexDrifting: boolean;
   yaw: number;          // drift yaw angle in radians
   roll: number;         // body roll in radians
-  pitch: number;        // acceleration/braking pitch
+  pitch: number;        // acceleration/braking/jump pitch
   speed: number;        // m/s (display km/h = speed * 3.6)
   baseSpeed: number;
   maxSpeed: number;
@@ -176,6 +226,10 @@ export interface RunStats {
   orbsCollected: number;
   maxCombo: number;
   creditsEarned: number;
+  rampsCleared: number;
+  overflies: number;
+  apexDrifts: number;
+  sectorEventsSurvived: number;
 }
 
 export interface SimSnapshot {
@@ -188,6 +242,10 @@ export interface SimSnapshot {
   time: number;
   zoneIndex: number;
   zoneBlend: number; // 0..1 progress within current zone
+  curvature: number;
+  targetCurvature: number;
+  upcomingCurve: -1 | 0 | 1;
+  sectorEvent: SectorEventState | null;
   player: PlayerState;
   combo: number;
   comboTimer: number;
@@ -198,6 +256,7 @@ export interface SimSnapshot {
   traffic: TrafficCar[];
   orbs: CreditOrb[];
   boostPads: BoostPad[];
+  ramps: Ramp[];
   laserGates: LaserGate[];
   stats: RunStats;
   events: SimEvent[];

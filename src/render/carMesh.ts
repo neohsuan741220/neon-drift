@@ -38,7 +38,9 @@ export interface PlayerCarRig {
     invulnTimer: number,
     time: number,
     primaryColor: THREE.Color,
-    showShield: boolean
+    showShield: boolean,
+    carY?: number,
+    apexDrifting?: boolean
   ) => void;
 }
 
@@ -284,7 +286,7 @@ export function createPlayerCarRig(carId: CarId = 'apex'): PlayerCarRig {
   const underglowPlane = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 6.0), underglowMat);
   underglowPlane.rotation.x = -Math.PI / 2;
   underglowPlane.position.set(0, 0.04, 0.05);
-  bodyGroup.add(underglowPlane);
+  root.add(underglowPlane);
 
   const underglowLight = new THREE.PointLight(0x00f0ff, 0, 4, 2);
   underglowLight.position.set(0, 0.4, 0.2);
@@ -317,11 +319,17 @@ export function createPlayerCarRig(carId: CarId = 'apex'): PlayerCarRig {
     invulnTimer,
     time,
     primaryColor,
-    showShield
+    showShield,
+    carY = 0,
+    apexDrifting = false
   ) => {
+    bodyGroup.position.y = carY;
     bodyGroup.rotation.y = yaw;
     bodyGroup.rotation.z = roll;
     bodyGroup.rotation.x = pitch;
+    const shadowScale = Math.max(0.45, 1 - carY * 0.12);
+    underglowPlane.scale.set(shadowScale, shadowScale, 1);
+    underglowPlane.rotation.z = -yaw;
 
     // Spin wheels proportionally to speed
     const wheelSpin = speed * dt * 2.8;
@@ -341,21 +349,30 @@ export function createPlayerCarRig(carId: CarId = 'apex'): PlayerCarRig {
       f.position.z = 2.18 + len * (isCore ? 0.36 : 0.62);
     }
 
-    // Trim & underglow color pulse
+    // Trim & underglow color pulse (softens while airborne)
+    const airFade = Math.max(0.25, 1 - carY * 0.18);
     if (nitroActive) {
       trimMat.color.setHex(0xffd24c);
       trimMat.emissive.setHex(0xffaa00);
       trimMat.emissiveIntensity = 1.8;
       underglowMat.color.setHex(0xffaa00);
-      underglowMat.opacity = 0.68;
+      underglowMat.opacity = 0.68 * airFade;
       underglowLight.color.setHex(0xffaa00);
+      underglowLight.intensity = 0;
+    } else if (apexDrifting) {
+      trimMat.color.setHex(0xffd24c);
+      trimMat.emissive.setHex(0xffd24c);
+      trimMat.emissiveIntensity = 2.0;
+      underglowMat.color.setHex(0xffd24c);
+      underglowMat.opacity = 0.64 * airFade;
+      underglowLight.color.setHex(0xffd24c);
       underglowLight.intensity = 0;
     } else {
       trimMat.color.copy(primaryColor);
       trimMat.emissive.copy(primaryColor);
       trimMat.emissiveIntensity = drifting ? 1.5 : 0.8;
       underglowMat.color.copy(primaryColor);
-      underglowMat.opacity = drifting ? 0.56 : 0.4;
+      underglowMat.opacity = (drifting ? 0.56 : 0.4) * airFade;
       underglowLight.color.copy(primaryColor);
       underglowLight.intensity = 0;
     }

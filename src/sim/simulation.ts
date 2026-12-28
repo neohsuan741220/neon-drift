@@ -1,9 +1,13 @@
 import { createMissions, advanceMissions } from './missions';
 import { DeterministicRng } from './rng';
+import { getUpcomingCurveWarning, sampleCurveSchedule } from './track';
 import { computeDerivedStats, type DerivedStats } from './upgrades';
 import {
+  AIRBORNE_CLEARANCE_Y,
   FIXED_DT,
+  GRAVITY,
   ROAD_HALF_WIDTH,
+  SECTOR_EVENT_INTERVAL,
   type CarId,
   type RunMission,
   LANE_CENTERS,
@@ -17,7 +21,10 @@ import {
   type InputState,
   type LaserGate,
   type PlayerState,
+  type Ramp,
   type RunStats,
+  type SectorEventKind,
+  type SectorEventState,
   type SimEvent,
   type SimSnapshot,
   type TrafficArchetype,
@@ -41,6 +48,17 @@ export class NeonDriftSim {
   private phase: GamePhase = 'title';
   private time = 0;
   private zoneIndex = 0;
+  private curvature = 0;
+  private targetCurvature = 0;
+  private upcomingCurve: -1 | 0 | 1 = 0;
+  private apexDriftTimer = 0;
+  private apexCalloutCooldown = 0;
+
+  private nextSectorEventDist = SECTOR_EVENT_INTERVAL;
+  private sectorEventCount = 0;
+  private sectorEvent: SectorEventState | null = null;
+  private sectorEventElapsed = 0;
+
   private spawnDistanceAccum = 0;
   private waveCount = 0;
   private corridorLane = 1;
@@ -65,6 +83,7 @@ export class NeonDriftSim {
   private traffic: TrafficCar[] = [];
   private orbs: CreditOrb[] = [];
   private boostPads: BoostPad[] = [];
+  private ramps: Ramp[] = [];
   private laserGates: LaserGate[] = [];
   private stats: RunStats;
   private events: SimEvent[] = [];
@@ -81,7 +100,14 @@ export class NeonDriftSim {
   private createInitialPlayer(): PlayerState {
     return {
       x: 0,
+      y: 0,
       vx: 0,
+      vy: 0,
+      airborne: false,
+      airTime: 0,
+      landingBoostTimer: 0,
+      landingBounce: 0,
+      apexDrifting: false,
       yaw: 0,
       roll: 0,
       pitch: 0,
@@ -115,6 +141,10 @@ export class NeonDriftSim {
       orbsCollected: 0,
       maxCombo: 1,
       creditsEarned: 0,
+      rampsCleared: 0,
+      overflies: 0,
+      apexDrifts: 0,
+      sectorEventsSurvived: 0,
     };
   }
 
@@ -122,6 +152,7 @@ export class NeonDriftSim {
     this.traffic = [];
     this.orbs = [];
     this.boostPads = [];
+    this.ramps = [];
     this.laserGates = [];
     for (let i = 0; i < 6; i++) {
       const lane = i % 4;
@@ -171,9 +202,14 @@ export class NeonDriftSim {
     this.deathCause = null;
     this.player.shields = 1;
     this.player.invulnTimer = 2.6;
+    this.player.y = 0;
+    this.player.vy = 0;
+    this.player.airborne = false;
+    this.player.airTime = 0;
     this.player.speed = Math.max(this.derived.baseSpeed, this.player.speed * 0.85);
     this.traffic = this.traffic.filter((c) => c.z <= -32 || c.z >= 16);
     this.laserGates = this.laserGates.filter((g) => g.z <= -32 || g.z >= 16);
+    this.ramps = this.ramps.filter((r) => r.z <= -32 || r.z >= 16);
     this.shakeIntensity = 0;
     this.flashAlpha = 0;
     return true;
@@ -189,6 +225,15 @@ export class NeonDriftSim {
     this.pendingDistanceCredits = 0;
     this.corridorLane = 1;
     this.wavesInGroup = 0;
+    this.curvature = 0;
+    this.targetCurvature = 0;
+    this.upcomingCurve = 0;
+    this.apexDriftTimer = 0;
+    this.apexCalloutCooldown = 0;
+    this.nextSectorEventDist = SECTOR_EVENT_INTERVAL;
+    this.sectorEventCount = 0;
+    this.sectorEvent = null;
+    this.sectorEventElapsed = 0;
     this.passClearances.clear();
     if (seed !== undefined) {
       this.rng = new DeterministicRng(seed);
@@ -212,6 +257,7 @@ export class NeonDriftSim {
     this.traffic = [];
     this.orbs = [];
     this.boostPads = [];
+    this.ramps = [];
     this.laserGates = [];
     this.events = [];
 
@@ -228,6 +274,10 @@ export class NeonDriftSim {
     this.stats = this.createInitialStats();
     this.deathCause = null;
     this.crashTimer = 0;
+    this.curvature = 0;
+    this.targetCurvature = 0;
+    this.upcomingCurve = 0;
+    this.sectorEvent = null;
     this.accumulator = 0;
     this.player = this.createInitialPlayer();
     this.player.nitro = 40;
@@ -280,7 +330,6 @@ export class NeonDriftSim {
     }
 
     if (this.phase === 'gameover') {
-      // Gentle coast-down on gameover backdrop
       this.player.speed = Math.max(12, this.player.speed - 28 * dt);
       this.player.vx *= Math.pow(0.05, dt);
       this.player.yaw *= Math.pow(0.05, dt);
@@ -296,6 +345,18 @@ export class NeonDriftSim {
 
     const p = this.player;
     const steer = Math.max(-1, Math.min(1, input.steer));
+
+    // Update Track Curvature & Upcoming Curve Telegraph
+    if (this.sectorEvent?.kind === 'apex_rush') {
+      this.sectorEventElapsed += dt;
+      this.targetCurvature = Math.sin(this.sectorEventElapsed * 0.85) * 0.88;
+      this.upcomingCurve = this.targetCurvature > 0.25 ? 1 : this.targetCurvature < -0.25 ? -1 : 0;
+    } else {
+      const seg = sampleCurveSchedule(this.stats.distance);
+      this.targetCurvature = seg.targetCurvature;
+      this.upcomingCurve = getUpcomingCurveWarning(this.stats.distance, p.speed, this.curvature);
+    }
+    this.curvature += (this.targetCurvature - this.curvature) * Math.min(1, 1.35 * dt);
 
     // Nitro activation & drain
     if (input.nitro && !p.nitroActive && p.nitro >= NITRO_MIN_ACTIVATE) {
@@ -326,7 +387,10 @@ export class NeonDriftSim {
 
     // Timers
     if (p.boostTimer > 0) p.boostTimer = Math.max(0, p.boostTimer - dt);
+    if (p.landingBoostTimer > 0) p.landingBoostTimer = Math.max(0, p.landingBoostTimer - dt);
+    if (p.landingBounce > 0) p.landingBounce = Math.max(0, p.landingBounce - dt * 4.5);
     if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
+    if (this.apexCalloutCooldown > 0) this.apexCalloutCooldown = Math.max(0, this.apexCalloutCooldown - dt);
     if (this.combo > 1) {
       this.comboTimer -= dt;
       if (this.comboTimer <= 0) {
@@ -339,10 +403,11 @@ export class NeonDriftSim {
     const progression = Math.min(1, this.stats.distance / 5500);
     let targetSpeed = this.derived.baseSpeed + (this.derived.maxSpeed - this.derived.baseSpeed) * progression;
     if (p.boostTimer > 0) targetSpeed += 24;
+    if (p.landingBoostTimer > 0) targetSpeed *= 1.18;
     if (p.nitroActive) targetSpeed *= this.derived.nitroSpeedBonus;
 
-    // Drifting slightly trims raw speed unless in Nitro, rewarding skill
-    const isDrifting = input.drift && Math.abs(steer) > 0.12;
+    // Drifting slightly trims raw speed unless in Nitro or airborne, rewarding skill
+    const isDrifting = !p.airborne && input.drift && Math.abs(steer) > 0.12;
     p.drifting = isDrifting;
     if (isDrifting && !p.nitroActive) {
       targetSpeed *= 0.94;
@@ -353,10 +418,14 @@ export class NeonDriftSim {
     p.speed += (targetSpeed - p.speed) * Math.min(1, speedLerp * dt);
     const accel = (p.speed - prevSpeed) / dt;
 
-    // Lateral steering & Drift physics
+    // Lateral steering + Drift physics + Centrifugal force on curves
     const maxLatSpeed = isDrifting ? 15.8 : 11.2;
-    const steerAuthority = this.derived.steerAccel * (isDrifting ? 1.45 : 1.0);
-    const targetVx = steer * maxLatSpeed;
+    const steerAuthority = this.derived.steerAccel * (p.airborne ? 0.65 : isDrifting ? 1.45 : 1.0);
+    // Centrifugal force pushes player toward outside of turn (-sign(curvature))
+    const centrifugalVx = p.airborne
+      ? 0
+      : Math.max(-5.2, Math.min(5.2, -this.curvature * (p.speed / 72) * 4.8));
+    const targetVx = steer * maxLatSpeed + centrifugalVx;
     const dv = targetVx - p.vx;
     const maxDv = steerAuthority * dt;
     if (Math.abs(dv) <= maxDv) {
@@ -375,12 +444,41 @@ export class NeonDriftSim {
       p.vx = Math.min(0, p.vx);
     }
 
+    // Airtime vertical physics
+    if (p.airborne) {
+      p.y += p.vy * dt;
+      p.vy -= GRAVITY * dt;
+      p.airTime += dt;
+      if (p.y <= 0) {
+        p.y = 0;
+        p.vy = 0;
+        p.airborne = false;
+        p.landingBoostTimer = 1.0;
+        p.landingBounce = 1.0;
+        this.stats.rampsCleared += 1;
+        this.bumpCombo(1);
+        const pts = Math.round(250 * this.combo * this.derived.scoreMultiplier);
+        this.stats.score += pts;
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.3);
+        this.triggerFlash('#00f0ff', 0.2);
+        this.events.push({
+          type: 'landingBoost',
+          x: p.x,
+          z: 0,
+          airTime: p.airTime,
+          points: pts,
+        });
+      }
+    }
+
     // Car visual attitude (yaw, roll, pitch)
     const targetYaw = isDrifting
       ? -steer * 0.42 - (p.vx / maxLatSpeed) * 0.1
       : -(p.vx / 14) * 0.16;
     const targetRoll = (p.vx / 14) * (isDrifting ? 0.24 : 0.14);
-    const targetPitch = Math.max(-0.08, Math.min(0.1, -accel * 0.0012));
+    const targetPitch = p.airborne
+      ? Math.max(-0.22, Math.min(0.28, p.vy * 0.019))
+      : Math.max(-0.08, Math.min(0.1, -accel * 0.0012));
 
     p.yaw += (targetYaw - p.yaw) * Math.min(1, 12 * dt);
     p.roll += (targetRoll - p.roll) * Math.min(1, 11 * dt);
@@ -390,9 +488,16 @@ export class NeonDriftSim {
     const scraping = Math.abs(p.x) >= ROAD_HALF_WIDTH - 1.5;
     const slipping = isDrifting && !scraping && lateralSpeed > 0.6 && Math.abs(p.yaw) > 0.1;
     p.drifting = slipping;
-    if (scraping) {
+
+    const isApex =
+      slipping &&
+      Math.abs(this.curvature) >= 0.22 &&
+      Math.sign(steer) === Math.sign(this.curvature);
+    p.apexDrifting = isApex;
+
+    if (scraping || p.airborne) {
       this.resetDrift();
-      this.comboTimer = Math.max(0, this.comboTimer - dt * 2);
+      if (scraping) this.comboTimer = Math.max(0, this.comboTimer - dt * 2);
     } else if (slipping) {
       if (p.driftStage === 'idle' || p.driftStage === 'releasing') {
         this.resetDrift();
@@ -403,14 +508,33 @@ export class NeonDriftSim {
       this.stats.driftDistance += p.speed * dt;
       if (p.driftTimer >= 0.22 && p.driftTravel >= 1) p.driftStage = 'sustained';
       if (p.driftStage === 'sustained' && !p.nitroActive) {
-        p.nitro = Math.min(p.nitroCapacity, p.nitro + this.derived.driftNitroRate * Math.min(1, lateralSpeed / 7.5) * dt);
+        const apexMult = isApex ? 1.5 : 1.0;
+        p.nitro = Math.min(
+          p.nitroCapacity,
+          p.nitro + this.derived.driftNitroRate * apexMult * Math.min(1, lateralSpeed / 7.5) * dt
+        );
+      }
+      if (isApex) {
+        this.apexDriftTimer += dt;
+        this.stats.score += p.speed * dt * 1.1 * this.combo * this.derived.scoreMultiplier;
+        if (this.apexDriftTimer >= 0.35 && this.apexCalloutCooldown <= 0) {
+          this.apexDriftTimer = 0;
+          this.apexCalloutCooldown = 1.6;
+          this.stats.apexDrifts += 1;
+          this.bumpCombo(1);
+          const pts = Math.round(220 * this.combo * this.derived.scoreMultiplier);
+          this.stats.score += pts;
+          this.events.push({ type: 'apexDrift', x: p.x, z: 0, points: pts, combo: this.combo });
+        }
+      } else {
+        this.apexDriftTimer = Math.max(0, this.apexDriftTimer - dt * 2);
       }
     } else if (!input.drift && p.driftStage === 'sustained') {
       p.driftStage = 'releasing';
       this.driftReleaseTimer = 0.8;
     } else if (p.driftStage === 'releasing') {
       this.driftReleaseTimer -= dt;
-      if (Math.abs(steer) < 0.12 && Math.abs(p.vx) < 1 && Math.abs(p.yaw) < 0.12) {
+      if (Math.abs(steer) < 0.12 && Math.abs(p.vx - centrifugalVx) < 1.2 && Math.abs(p.yaw) < 0.12) {
         const bonus = Math.min(18, 6 + p.driftTravel * 2);
         const earnedNitro = p.nitroActive ? 0 : Math.min(p.nitroCapacity - p.nitro, bonus);
         p.nitro += earnedNitro;
@@ -432,7 +556,8 @@ export class NeonDriftSim {
     if (kmh > this.stats.maxSpeedKmh) this.stats.maxSpeedKmh = kmh;
 
     const nitroScoreBonus = p.nitroActive ? 1.75 : 1.0;
-    this.stats.score += dz * 1.4 * this.combo * this.derived.scoreMultiplier * nitroScoreBonus;
+    const sectorBonus = this.sectorEvent ? this.sectorEvent.scoreMultiplier : 1.0;
+    this.stats.score += dz * 1.4 * this.combo * this.derived.scoreMultiplier * nitroScoreBonus * sectorBonus;
 
     // Zone progression
     const newZone = Math.floor(this.stats.distance / ZONE_DISTANCE) % ZONE_PALETTES.length;
@@ -445,15 +570,21 @@ export class NeonDriftSim {
       });
     }
 
+    // Sector High-Tension Events (every 600m, synced with 1200m zone transitions)
+    this.updateSectorEvent(dt);
+
     // Spawn waves based on distance traveled
     this.spawnDistanceAccum += dz;
-    const waveSpacing = 100 - progression * 15;
+    const waveSpacing = this.sectorEvent?.kind === 'laser_gauntlet'
+      ? 86
+      : 100 - progression * 15;
     while (this.spawnDistanceAccum >= waveSpacing) {
       this.spawnDistanceAccum -= waveSpacing;
       this.spawnWave();
     }
 
     // Update entities & check collisions
+    this.updateRamps(dz);
     this.updateTraffic(dt, dz);
     if (this.phase !== 'playing') return;
     this.updateOrbs(dt, dz);
@@ -464,15 +595,70 @@ export class NeonDriftSim {
     }
   }
 
+  private updateSectorEvent(dt: number): void {
+    if (this.sectorEvent) {
+      this.sectorEvent.remaining -= dt;
+      if (this.sectorEvent.remaining <= 0) {
+        const finished = this.sectorEvent;
+        this.sectorEvent = null;
+        this.sectorEventElapsed = 0;
+        this.stats.sectorEventsSurvived += 1;
+        const bonus = Math.round(750 * this.derived.scoreMultiplier);
+        this.stats.score += bonus;
+        this.stats.creditsEarned += 60;
+        this.triggerFlash('#00ff9d', 0.28);
+        this.events.push({
+          type: 'sectorEventComplete',
+          kind: finished.kind,
+          title: finished.title,
+          bonus,
+        });
+      }
+      return;
+    }
+
+    if (this.stats.distance >= this.nextSectorEventDist) {
+      const kind: SectorEventKind = this.sectorEventCount % 2 === 0 ? 'laser_gauntlet' : 'apex_rush';
+      this.sectorEventCount += 1;
+      this.nextSectorEventDist += SECTOR_EVENT_INTERVAL;
+      this.sectorEventElapsed = 0;
+      const duration = 14;
+      const title = kind === 'laser_gauntlet' ? 'LASER GAUNTLET' : 'APEX RUSH';
+      const subtitle =
+        kind === 'laser_gauntlet'
+          ? 'THREAD THE GREEN GAP · OR SHATTER WITH NITRO'
+          : 'CARVE THE INSIDE APEX · 1.5× SECTOR BONUS';
+      this.sectorEvent = {
+        kind,
+        title,
+        subtitle,
+        remaining: duration,
+        duration,
+        scoreMultiplier: kind === 'apex_rush' ? 1.5 : 1.25,
+      };
+      this.events.push({
+        type: 'sectorEventStart',
+        kind,
+        title,
+        subtitle,
+        duration,
+      });
+    }
+  }
+
   private resetDrift(): void {
     this.player.driftStage = 'idle';
     this.player.driftTravel = 0;
     this.player.driftTimer = 0;
+    this.player.apexDrifting = false;
+    this.apexDriftTimer = 0;
   }
 
   private stepTitleAutopilot(dt: number): void {
     const p = this.player;
     p.speed = 68;
+    this.curvature = Math.sin(this.time * 0.28) * 0.45;
+    this.targetCurvature = this.curvature;
     const targetX = Math.sin(this.time * 0.55) * 3.2;
     const prevX = p.x;
     p.x += (targetX - p.x) * Math.min(1, 2.5 * dt);
@@ -481,6 +667,7 @@ export class NeonDriftSim {
     p.roll = p.vx * 0.025;
     p.pitch = 0;
     p.drifting = false;
+    p.apexDrifting = false;
     p.nitroActive = false;
 
     const dz = p.speed * dt;
@@ -509,6 +696,42 @@ export class NeonDriftSim {
     this.flashAlpha = Math.max(this.flashAlpha, alpha);
   }
 
+  private spawnGauntletLaserGate(openLane: number, spawnZ: number): void {
+    // Left laser segment covering all lanes < openLane
+    if (openLane > 0) {
+      const leftCount = openLane;
+      const leftCenterX = (LANE_CENTERS[0] + LANE_CENTERS[openLane - 1]) * 0.5;
+      const leftWidth = leftCount * 3.0 - 0.36;
+      this.laserGates.push({
+        id: this.nextEntityId++,
+        x: leftCenterX,
+        z: spawnZ,
+        width: leftWidth,
+        smashed: false,
+        gapLane: openLane,
+        gapX: LANE_CENTERS[openLane],
+        isGauntlet: true,
+      });
+    }
+    // Right laser segment covering all lanes > openLane
+    if (openLane < 3) {
+      const rightCount = 3 - openLane;
+      const rightCenterX = (LANE_CENTERS[openLane + 1] + LANE_CENTERS[3]) * 0.5;
+      const rightWidth = rightCount * 3.0 - 0.36;
+      this.laserGates.push({
+        id: this.nextEntityId++,
+        x: rightCenterX,
+        z: spawnZ,
+        width: rightWidth,
+        smashed: false,
+        gapLane: openLane,
+        gapX: openLane === 0 ? LANE_CENTERS[openLane] : undefined,
+        isGauntlet: true,
+      });
+    }
+    this.spawnOrbLine(LANE_CENTERS[openLane], spawnZ + 8, 4, 0);
+  }
+
   private spawnWave(): void {
     this.waveCount++;
     const spawnZ = -215;
@@ -529,6 +752,37 @@ export class NeonDriftSim {
     const openLane = this.corridorLane;
     const otherLanes = [0, 1, 2, 3].filter(l => l !== openLane);
 
+    // Sector Event: LASER GAUNTLET spawns full-road laser gates with a bright open gap
+    if (this.sectorEvent?.kind === 'laser_gauntlet') {
+      this.spawnGauntletLaserGate(openLane, spawnZ);
+      // Every other gauntlet wave also gives a ramp option in an adjacent lane to jump over the laser!
+      if (this.waveCount % 2 === 0) {
+        const rampLane = otherLanes[0];
+        this.spawnRamp(LANE_CENTERS[rampLane], spawnZ + 30, 2.8);
+      }
+      return;
+    }
+
+    // Sector Event: APEX RUSH spawns dense orb ribbons along the inside apex + light traffic
+    if (this.sectorEvent?.kind === 'apex_rush') {
+      this.spawnTrafficCar(otherLanes[0], spawnZ - 6);
+      this.spawnOrbLine(LANE_CENTERS[openLane], spawnZ + 12, 6, this.curvature * 0.25);
+      return;
+    }
+
+    // Neon Ramp + 3-lane blockade wave (every 4th wave after wave 2)
+    if (this.waveCount >= 3 && this.waveCount % 4 === 0) {
+      for (const lane of otherLanes) {
+        this.spawnTrafficCar(lane, spawnZ - 8);
+      }
+      // 2-lane wide neon launch ramp spanning openLane and an adjacent blocked lane
+      const adjLane = openLane < 3 ? openLane + 1 : openLane - 1;
+      const rampCenterX = (LANE_CENTERS[openLane] + LANE_CENTERS[adjLane]) * 0.5;
+      this.spawnRamp(rampCenterX, spawnZ + 26, 5.4);
+      this.spawnAerialOrbArc(rampCenterX, spawnZ + 16, spawnZ - 16, 5);
+      return;
+    }
+
     // Decide how many traffic cars in this wave (1 to 2, occasionally 3 at high difficulty)
     const roll = this.rng.next();
     let count = 1;
@@ -541,13 +795,12 @@ export class NeonDriftSim {
       [otherLanes[i], otherLanes[j]] = [otherLanes[j], otherLanes[i]];
     }
 
-    // Occasional laser gate (every 5th wave after wave 3)
+    // Occasional laser gate (every 6th wave, or 3rd in Zone 3)
     if (this.waveCount >= 4 && this.waveCount % (this.zoneIndex === 2 ? 3 : 6) === 0) {
       const gateLanes = this.rng.next() < 0.5 ? 2 : 1;
       let gateCenterX: number;
       let gateWidth: number;
       if (gateLanes === 2) {
-        // Place across two adjacent lanes that do NOT include openLane
         const pairs = [
           [0, 1],
           [1, 2],
@@ -568,7 +821,6 @@ export class NeonDriftSim {
         width: gateWidth,
         smashed: false,
       });
-      // Put orbs in the open lane!
       this.spawnOrbLine(LANE_CENTERS[openLane], spawnZ + 8, 4, 0);
       return;
     }
@@ -613,6 +865,7 @@ export class NeonDriftSim {
       colorIndex: this.rng.int(0, 4),
       nearMissed: false,
       smashed: false,
+      overflown: false,
     });
   }
 
@@ -622,11 +875,39 @@ export class NeonDriftSim {
       this.orbs.push({
         id: this.nextEntityId++,
         x,
+        y: 0,
         z: startZ - i * 6.5,
         collected: false,
         phase: i * 0.5,
       });
     }
+  }
+
+  private spawnAerialOrbArc(x: number, startZ: number, endZ: number, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const t = count <= 1 ? 0.5 : i / (count - 1);
+      const z = startZ + (endZ - startZ) * t;
+      const y = 1.55 + Math.sin(t * Math.PI) * 2.25;
+      this.orbs.push({
+        id: this.nextEntityId++,
+        x,
+        y,
+        z,
+        collected: false,
+        phase: i * 0.6,
+      });
+    }
+  }
+
+  private spawnRamp(x: number, z: number, width: number): void {
+    this.ramps.push({
+      id: this.nextEntityId++,
+      x,
+      z,
+      width,
+      length: 11.0,
+      triggered: false,
+    });
   }
 
   private spawnBoostPad(lane: number, z: number): void {
@@ -639,13 +920,38 @@ export class NeonDriftSim {
     });
   }
 
+  private updateRamps(dz: number): void {
+    const p = this.player;
+    const survivors: Ramp[] = [];
+
+    for (const ramp of this.ramps) {
+      ramp.z += dz;
+      const hitW = ramp.width * 0.5 + PLAYER_HALF_W * 0.65;
+      if (!ramp.triggered && !p.airborne && Math.abs(p.x) < ROAD_HALF_WIDTH - 1.5 && Math.abs(ramp.x - p.x) < hitW && Math.abs(ramp.z) < ramp.length * 0.45) {
+        ramp.triggered = true;
+        const launchVy = Math.max(13.5, Math.min(16.5, 13.5 + Math.max(0, p.speed - 60) * 0.035));
+        p.vy = launchVy;
+        p.airborne = true;
+        p.airTime = 0;
+        p.y = 0.25;
+        this.resetDrift();
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.26);
+        this.events.push({ type: 'rampLaunch', x: p.x, z: 0, vy: launchVy });
+      }
+      if (ramp.z < 24) {
+        survivors.push(ramp);
+      }
+    }
+
+    this.ramps = survivors;
+  }
+
   private updateTraffic(dt: number, _dz: number): void {
     const p = this.player;
     const survivors: TrafficCar[] = [];
 
     for (const car of this.traffic) {
       if (car.smashed) continue;
-      // Traffic drives forward in the same direction, slower than player -> approaches player (+Z)
       car.z += (p.speed - car.speed) * dt;
 
       const dx = Math.abs(car.x - p.x);
@@ -654,6 +960,26 @@ export class NeonDriftSim {
       const hitL = PLAYER_HALF_L + car.length * 0.44;
 
       if (dx < hitW && dzAbs < hitL) {
+        if (p.y > AIRBORNE_CLEARANCE_Y) {
+          // Safely fly OVER traffic in mid-air!
+          if (!car.overflown) {
+            car.overflown = true;
+            this.stats.overflies += 1;
+            this.bumpCombo(1);
+            const pts = Math.round(320 * this.combo * this.derived.scoreMultiplier);
+            this.stats.score += pts;
+            this.stats.creditsEarned += 18;
+            this.events.push({
+              type: 'overfly',
+              x: car.x,
+              z: car.z,
+              points: pts,
+              combo: this.combo,
+            });
+          }
+          if (car.z < 24) survivors.push(car);
+          continue;
+        }
         if (p.nitroActive) {
           // NITRO OVERDRIVE SMASH!
           car.smashed = true;
@@ -684,11 +1010,10 @@ export class NeonDriftSim {
         }
       }
 
-      // Measure minimum physical edge clearance throughout longitudinal overlap,
-      // then award only after the rear bumper has safely cleared the player.
+      // Measure minimum physical edge clearance throughout longitudinal overlap
       const projectedPlayerWidth = PLAYER_VISUAL_HALF_W * Math.abs(Math.cos(p.yaw)) + PLAYER_HALF_L * Math.abs(Math.sin(p.yaw));
       const clearance = dx - (projectedPlayerWidth + car.width * 0.5);
-      if (dzAbs < PLAYER_HALF_L + car.length * 0.5) {
+      if (dzAbs < PLAYER_HALF_L + car.length * 0.5 && p.y <= AIRBORNE_CLEARANCE_Y) {
         this.passClearances.set(car.id, Math.min(this.passClearances.get(car.id) ?? Infinity, clearance));
       }
       const gap = this.passClearances.get(car.id);
@@ -742,32 +1067,36 @@ export class NeonDriftSim {
       orb.phase += dt * 4.5;
 
       const dx = p.x - orb.x;
+      const dy = p.y - orb.y;
       const distZ = -orb.z;
-      const dist = Math.hypot(dx, distZ);
+      const dist = Math.hypot(dx, dy, distZ);
 
-      // Magnet pull
+      // 3D Magnet pull
       if (dist < magnet && dist > 0.01) {
         const pull = 22 * dt;
         orb.x += (dx / dist) * pull;
+        orb.y += (dy / dist) * pull;
         orb.z += (distZ / dist) * pull;
       }
 
-      if (Math.abs(orb.x - p.x) < 1.35 && Math.abs(orb.z) < 2.2) {
+      if (Math.abs(orb.x - p.x) < 1.35 && Math.abs(orb.y - p.y) < 1.95 && Math.abs(orb.z) < 2.2) {
         orb.collected = true;
         this.comboTimer = Math.max(this.comboTimer, COMBO_DURATION * 0.85);
-        const pts = Math.round(100 * this.combo * this.derived.scoreMultiplier);
+        const aerialBonus = orb.y > 0.6 ? 1.5 : 1.0;
+        const pts = Math.round(100 * aerialBonus * this.combo * this.derived.scoreMultiplier);
+        const credits = orb.y > 0.6 ? 18 : 12;
         this.stats.score += pts;
         this.stats.orbsCollected += 1;
-        this.stats.creditsEarned += 12;
+        this.stats.creditsEarned += credits;
         if (!p.nitroActive) {
-          p.nitro = Math.min(p.nitroCapacity, p.nitro + 6);
+          p.nitro = Math.min(p.nitroCapacity, p.nitro + (orb.y > 0.6 ? 9 : 6));
         }
         this.events.push({
           type: 'orb',
           x: orb.x,
           z: orb.z,
           points: pts,
-          credits: 12,
+          credits,
         });
         continue;
       }
@@ -786,7 +1115,7 @@ export class NeonDriftSim {
 
     for (const pad of this.boostPads) {
       pad.z += dz;
-      if (!pad.triggered && Math.abs(pad.x - p.x) < 1.55 && Math.abs(pad.z) < 3.0) {
+      if (!pad.triggered && !p.airborne && Math.abs(pad.x - p.x) < 1.55 && Math.abs(pad.z) < 3.0) {
         pad.triggered = true;
         p.boostTimer = 1.25;
         if (!p.nitroActive) {
@@ -817,16 +1146,28 @@ export class NeonDriftSim {
 
       const hitW = PLAYER_HALF_W + gate.width * 0.48;
       if (Math.abs(gate.x - p.x) < hitW && Math.abs(gate.z) < 1.45) {
+        if (p.y > AIRBORNE_CLEARANCE_Y) {
+          // Safely jumped over the laser gate!
+          if (gate.z < 20) survivors.push(gate);
+          continue;
+        }
         if (p.nitroActive) {
           gate.smashed = true;
           this.bumpCombo(1);
-          const pts = Math.round(600 * this.combo * this.derived.scoreMultiplier);
+          const pts = Math.round(700 * this.combo * this.derived.scoreMultiplier);
           this.stats.score += pts;
           this.stats.smashes += 1;
-          this.stats.creditsEarned += 30;
+          this.stats.creditsEarned += 35;
           this.hitstopTimer = 0.036;
-          this.shakeIntensity = Math.max(this.shakeIntensity, 0.8);
-          this.triggerFlash('#ff2a85', 0.36);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.85);
+          this.triggerFlash('#ff2a85', 0.4);
+          this.events.push({
+            type: 'gateBreach',
+            x: gate.x,
+            z: gate.z,
+            points: pts,
+            combo: this.combo,
+          });
           this.events.push({
             type: 'smash',
             x: gate.x,
@@ -874,7 +1215,6 @@ export class NeonDriftSim {
         shieldsLeft: p.shields,
       });
     } else {
-      // Finalize run credits (add distance bonus)
       const distanceCredits = Math.floor(this.stats.distance / 25);
       this.pendingDistanceCredits = distanceCredits;
       this.stats.creditsEarned += distanceCredits;
@@ -890,6 +1230,82 @@ export class NeonDriftSim {
     }
   }
 
+  /** Harmless visual staging helper for E2E / screenshot capture of v4 mechanics. */
+  public stageDemoView(mode: 'curve' | 'jump' | 'laser'): void {
+    this.phase = 'playing';
+    this.traffic = [];
+    this.orbs = [];
+    this.boostPads = [];
+    this.ramps = [];
+    this.laserGates = [];
+    this.player.y = 0;
+    this.player.vy = 0;
+    this.player.airborne = false;
+    this.player.shields = this.player.maxShields;
+    this.player.invulnTimer = 0;
+
+    if (mode === 'curve') {
+      this.stats.distance = 620;
+      this.curvature = 0.85;
+      this.targetCurvature = 0.85;
+      this.upcomingCurve = 1;
+      this.sectorEvent = {
+        kind: 'apex_rush',
+        title: 'APEX RUSH',
+        subtitle: 'CARVE THE INSIDE APEX · 1.5× SECTOR BONUS',
+        remaining: 11.2,
+        duration: 14,
+        scoreMultiplier: 1.5,
+      };
+      this.player.x = 2.6;
+      this.player.yaw = -0.36;
+      this.player.roll = 0.18;
+      this.player.drifting = true;
+      this.player.apexDrifting = true;
+      this.player.speed = 92;
+      this.spawnTrafficCar(0, -48);
+      this.spawnTrafficCar(1, -86);
+      this.spawnTrafficCar(2, -130);
+      this.spawnOrbLine(LANE_CENTERS[3] - 0.5, -24, 6, 0.05);
+    } else if (mode === 'jump') {
+      this.stats.distance = 410;
+      this.curvature = -0.25;
+      this.targetCurvature = -0.25;
+      this.upcomingCurve = 0;
+      this.sectorEvent = null;
+      this.player.x = -1.5;
+      this.player.y = 3.2;
+      this.player.vy = 4.5;
+      this.player.airborne = true;
+      this.player.airTime = 0.42;
+      this.player.pitch = 0.14;
+      this.player.speed = 96;
+      this.spawnRamp(-1.5, 9, 5.4);
+      this.spawnTrafficCar(0, -14);
+      this.spawnTrafficCar(1, -12);
+      this.spawnTrafficCar(2, -16);
+      this.spawnAerialOrbArc(-1.5, -6, -42, 5);
+    } else if (mode === 'laser') {
+      this.stats.distance = 650;
+      this.curvature = -0.38;
+      this.targetCurvature = -0.38;
+      this.upcomingCurve = -1;
+      this.sectorEvent = {
+        kind: 'laser_gauntlet',
+        title: 'LASER GAUNTLET',
+        subtitle: 'THREAD THE GREEN GAP · OR SHATTER WITH NITRO',
+        remaining: 9.8,
+        duration: 14,
+        scoreMultiplier: 1.25,
+      };
+      this.player.x = LANE_CENTERS[2];
+      this.player.speed = 94;
+      this.player.nitro = 85;
+      this.spawnGauntletLaserGate(2, -34);
+      this.spawnGauntletLaserGate(1, -108);
+    }
+  }
+
   public getSnapshot(): SimSnapshot {
     const zoneBlend = (this.stats.distance % ZONE_DISTANCE) / ZONE_DISTANCE;
     return {
@@ -902,6 +1318,10 @@ export class NeonDriftSim {
       time: this.time,
       zoneIndex: this.zoneIndex,
       zoneBlend,
+      curvature: this.curvature,
+      targetCurvature: this.targetCurvature,
+      upcomingCurve: this.upcomingCurve,
+      sectorEvent: this.sectorEvent ? { ...this.sectorEvent } : null,
       player: { ...this.player },
       combo: this.combo,
       comboTimer: this.comboTimer,
@@ -912,6 +1332,7 @@ export class NeonDriftSim {
       traffic: this.traffic,
       orbs: this.orbs,
       boostPads: this.boostPads,
+      ramps: this.ramps,
       laserGates: this.laserGates,
       stats: { ...this.stats },
       events: this.events,

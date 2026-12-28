@@ -197,3 +197,104 @@ export function createLaserGateMesh(width: number): THREE.Group {
 
   return g;
 }
+
+
+const rampBodyMat = new THREE.MeshStandardMaterial({
+  color: 0x0b1630,
+  metalness: 0.65,
+  roughness: 0.25,
+});
+
+const rampGlowMat = new THREE.MeshStandardMaterial({
+  color: 0x00f0ff,
+  emissive: 0x00f0ff,
+  emissiveIntensity: 2.8,
+  roughness: 0.12,
+});
+
+const rampChevronMat = new THREE.MeshBasicMaterial({
+  color: 0xffd24c,
+  transparent: true,
+  opacity: 0.9,
+  blending: THREE.AdditiveBlending,
+});
+
+export function createRampMesh(width: number, length = 11): THREE.Group {
+  const g = new THREE.Group();
+  const rampHeight = 1.75;
+  const slopeLen = Math.hypot(length, rampHeight);
+  const slopeAngle = Math.atan2(rampHeight, length);
+
+  // Angled launch deck rising from +Z (approach) to -Z (lip)
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(width, 0.14, slopeLen), rampBodyMat);
+  deck.position.set(0, rampHeight * 0.5, 0);
+  deck.rotation.x = slopeAngle;
+  g.add(deck);
+
+  // Glowing side launch rails
+  for (const side of [-1, 1]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.2, slopeLen), rampGlowMat);
+    rail.position.set(side * (width * 0.5 - 0.08), rampHeight * 0.5 + 0.08, 0);
+    rail.rotation.x = slopeAngle;
+    g.add(rail);
+
+    const support = new THREE.Mesh(new THREE.BoxGeometry(0.24, rampHeight, 0.35), pylonMat);
+    support.position.set(side * (width * 0.44), rampHeight * 0.5, -length * 0.46);
+    g.add(support);
+  }
+
+  // Glowing top launch lip
+  const lip = new THREE.Mesh(new THREE.BoxGeometry(width + 0.12, 0.16, 0.28), rampGlowMat);
+  lip.position.set(0, rampHeight + 0.04, -length * 0.48);
+  g.add(lip);
+
+  // Forward glowing launch chevrons along the ramp deck
+  for (let i = -1; i <= 1; i++) {
+    const t = i * 0.28;
+    const cz = t * length;
+    const cy = (0.5 - t) * rampHeight + 0.12;
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(width * 0.65, 0.05, 0.26), rampChevronMat);
+    bar.position.set(0, cy, cz);
+    bar.rotation.x = slopeAngle;
+    g.add(bar);
+  }
+
+  return g;
+}
+
+const gapFrameMat = new THREE.MeshStandardMaterial({
+  color: 0x00ff9d,
+  emissive: 0x00ff9d,
+  emissiveIntensity: 3.0,
+  roughness: 0.15,
+});
+
+const gapFloorMat = new THREE.MeshBasicMaterial({
+  color: 0x00ff9d,
+  transparent: true,
+  opacity: 0.38,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+});
+
+export function createGapMarkerMesh(gapWidth = 2.8): THREE.Group {
+  const g = new THREE.Group();
+  const half = gapWidth * 0.5;
+
+  for (const side of [-1, 1]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.35, 0.14), gapFrameMat);
+    post.position.set(side * half, 1.18, 0);
+    g.add(post);
+  }
+
+  const header = new THREE.Mesh(new THREE.BoxGeometry(gapWidth + 0.16, 0.16, 0.18), gapFrameMat);
+  header.position.set(0, 2.38, 0);
+  g.add(header);
+
+  const floorGuide = new THREE.Mesh(new THREE.PlaneGeometry(gapWidth * 0.85, 6.2), gapFloorMat);
+  floorGuide.rotation.x = -Math.PI / 2;
+  floorGuide.position.set(0, 0.06, 0);
+  g.add(floorGuide);
+
+  return g;
+}

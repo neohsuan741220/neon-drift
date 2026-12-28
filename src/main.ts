@@ -33,6 +33,11 @@ const hudSpeed = document.getElementById('hud-speed') as HTMLElement;
 const hudNitroFill = document.getElementById('hud-nitro-fill') as HTMLElement;
 const hudNitroStatus = document.getElementById('hud-nitro-status') as HTMLElement;
 const hudDanger = document.getElementById('hud-danger') as HTMLElement;
+const hudCurve = document.getElementById('hud-curve') as HTMLElement;
+const hudSectorEvent = document.getElementById('hud-sector-event') as HTMLElement;
+const sectorBannerTitle = document.getElementById('sector-banner-title') as HTMLElement;
+const sectorBannerSub = document.getElementById('sector-banner-sub') as HTMLElement;
+const sectorBannerFill = document.getElementById('sector-banner-fill') as HTMLElement;
 const calloutLayer = document.getElementById('callout-layer') as HTMLElement;
 
 const countdownOverlay = document.getElementById('countdown-overlay') as HTMLElement;
@@ -513,6 +518,21 @@ function handleSimEvents(events: readonly SimEvent[], playerX: number): void {
       pushCallout('SHIELD BREAK!', 'danger');
     } else if (ev.type === 'zoneChange') {
       pushCallout(`ZONE ${ev.zoneIndex + 1} · ${ev.zoneName}`, 'zone');
+    } else if (ev.type === 'apexDrift') {
+      pushCallout(`APEX DRIFT! +${ev.points}`, 'smash');
+    } else if (ev.type === 'rampLaunch') {
+      pushCallout('AIRTIME!', 'default');
+    } else if (ev.type === 'overfly') {
+      pushCallout(`OVERFLY! +${ev.points}`, 'smash');
+    } else if (ev.type === 'landingBoost') {
+      pushCallout(`CLEAN LANDING! +${ev.points}`, 'default');
+    } else if (ev.type === 'gateBreach') {
+      pushCallout(`GATE BREACH! +${ev.points}`, 'smash');
+    } else if (ev.type === 'sectorEventStart') {
+      pushCallout(`SECTOR EVENT · ${ev.title}`, 'zone');
+    } else if (ev.type === 'sectorEventComplete') {
+      crazySDK.happytime();
+      pushCallout(`SECTOR CLEARED! +${ev.bonus}`, 'smash');
     }
   }
 }
@@ -547,6 +567,32 @@ function updateHud(snap: SimSnapshot): void {
 
   // Zero-shield danger warning
   hudDanger.classList.toggle('hidden', p.shields > 0);
+
+  // Upcoming curve indicator & Apex Drift callout state
+  const curveDir = snap.upcomingCurve !== 0
+    ? snap.upcomingCurve
+    : Math.abs(snap.curvature) >= 0.48
+      ? (snap.curvature > 0 ? 1 : -1)
+      : 0;
+  hudCurve.classList.toggle('hidden', curveDir === 0);
+  hudCurve.classList.toggle('apex-active', p.apexDrifting);
+  if (curveDir !== 0) {
+    hudCurve.textContent = p.apexDrifting
+      ? (curveDir < 0 ? '◄ APEX DRIFT +50% NITRO' : 'APEX DRIFT +50% NITRO ►')
+      : (curveDir < 0 ? '◄ LEFT CURVE' : 'RIGHT CURVE ►');
+  }
+
+  // Sector Event top banner
+  if (snap.sectorEvent) {
+    hudSectorEvent.classList.remove('hidden');
+    hudSectorEvent.classList.toggle('apex', snap.sectorEvent.kind === 'apex_rush');
+    sectorBannerTitle.textContent = `SECTOR EVENT · ${snap.sectorEvent.title}`;
+    sectorBannerSub.textContent = snap.sectorEvent.subtitle;
+    const remPct = Math.max(0, Math.min(100, (snap.sectorEvent.remaining / snap.sectorEvent.duration) * 100));
+    sectorBannerFill.style.width = `${remPct.toFixed(1)}%`;
+  } else {
+    hudSectorEvent.classList.add('hidden');
+  }
 
   // Shield pips
   if (hudShields.childElementCount !== p.maxShields) {
@@ -650,6 +696,18 @@ syncTitleBest();
   getSnapshot: () => structuredClone(sim.getSnapshot()),
   getSave: () => structuredClone(save),
   getSdkStatus: () => ({ available: crazySDK.isAvailable(), gameplayActive: crazySDK.isGameplayActive() }),
+  stageDemoView: (mode: 'curve' | 'jump' | 'laser') => {
+    sim.stageDemoView(mode);
+    setTutorialStep(3);
+    titleOverlay.classList.add('hidden');
+    gameoverOverlay.classList.add('hidden');
+    pauseOverlay.classList.add('hidden');
+    hudEl.classList.remove('hidden');
+    const snap = sim.getSnapshot();
+    updateHud(snap);
+    sceneRenderer.render(snap, 0.016);
+    sim.pause();
+  },
 };
 
 // Main loop

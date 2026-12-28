@@ -256,6 +256,31 @@ export class NeonAudioEngine {
         case 'zoneChange':
           this.playChime(587, 1174, 0.28, 0.18);
           break;
+        case 'apexDrift':
+          this.playChime(740, 1480, 0.18, 0.18);
+          this.playChime(1110, 1660, 0.16, 0.12, 0.04);
+          break;
+        case 'rampLaunch':
+          this.playRampWhoosh();
+          break;
+        case 'overfly':
+          this.playChime(880, 1760, 0.14, 0.18);
+          break;
+        case 'landingBoost':
+          this.playLandingThump();
+          break;
+        case 'gateBreach':
+          this.playExplosion(0.32, 165);
+          this.playChime(620, 1440, 0.22, 0.24);
+          break;
+        case 'sectorEventStart':
+          this.playChime(330, 660, 0.22, 0.2, 0);
+          this.playChime(440, 880, 0.24, 0.2, 0.12);
+          break;
+        case 'sectorEventComplete':
+          this.playChime(523, 1046, 0.2, 0.2, 0);
+          this.playChime(659, 1318, 0.24, 0.2, 0.1);
+          break;
         default:
           break;
       }
@@ -338,5 +363,38 @@ export class NeonAudioEngine {
     filter.connect(nGain);
     nGain.connect(this.masterGain);
     src.start(now);
+  }
+
+  private playRampWhoosh(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(980, now + 0.28);
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.34);
+  }
+
+  private playLandingThump(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.18);
+    gain.gain.setValueAtTime(0.32, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.22);
+    this.playChime(480, 960, 0.14, 0.16, 0.03);
   }
 }
