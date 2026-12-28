@@ -1,0 +1,348 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ZONE_PALETTES, type SimSnapshot } from '../sim/types';
+import { createPlayerCarRig, type PlayerCarRig } from './carMesh';
+import { ParticleSystem } from './particles';
+import {
+  TRAFFIC_NEON_COLORS,
+  createBoostPadMesh,
+  createLaserGateMesh,
+  createOrbMesh,
+  createTrafficCarMesh,
+} from './trafficMesh';
+import { createWorldRig, type WorldRig } from './world';
+
+export class NeonSceneRenderer {
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private useBloom = false;
+
+  private playerRig: PlayerCarRig;
+  private worldRig: WorldRig;
+  private particles: ParticleSystem;
+
+  private trafficMeshes = new Map<number, THREE.Group>();
+  private orbMeshes = new Map<number, THREE.Group>();
+  private padMeshes = new Map<number, THREE.Group>();
+  private gateMeshes = new Map<number, THREE.Group>();
+
+  private currentPrimary = new THREE.Color(ZONE_PALETTES[0].primaryHex);
+  private currentSecondary = new THREE.Color(ZONE_PALETTES[0].secondaryHex);
+  private currentFog = new THREE.Color(ZONE_PALETTES[0].fogHex);
+  private targetPrimary = new THREE.Color(ZONE_PALETTES[0].primaryHex);
+  private targetSecondary = new THREE.Color(ZONE_PALETTES[0].secondaryHex);
+  private targetFog = new THREE.Color(ZONE_PALETTES[0].fogHex);
+
+  private hemiLight: THREE.HemisphereLight;
+  private dirLight: THREE.DirectionalLight;
+  private camX = 0;
+  private camRoll = 0;
+  private camFov = 64;
+  private sparkAccum = 0;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+      alpha: false,
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.18;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = this.currentFog.clone();
+    this.scene.fog = new THREE.FogExp2(ZONE_PALETTES[0].fogHex, 0.0068);
+
+    this.camera = new THREE.PerspectiveCamera(64, 16 / 9, 0.1, 360);
+    this.camera.position.set(0, 3.6, 8.2);
+
+    // Rich synthwave lighting
+    this.hemiLight = new THREE.HemisphereLight(0x66e0ff, 0x260c3a, 1.35);
+    this.scene.add(this.hemiLight);
+
+    this.dirLight = new THREE.DirectionalLight(0xffb8e6, 1.65);
+    this.dirLight.position.set(8, 22, 16);
+    this.scene.add(this.dirLight);
+
+    const rimLight = new THREE.DirectionalLight(0x00f0ff, 1.1);
+    rimLight.position.set(-14, 10, -20);
+    this.scene.add(rimLight);
+
+    this.worldRig = createWorldRig();
+    this.scene.add(this.worldRig.group);
+
+    this.playerRig = createPlayerCarRig();
+    this.scene.add(this.playerRig.root);
+
+    this.particles = new ParticleSystem();
+    this.scene.add(this.particles.group);
+
+    // Post-processing UnrealBloomPass with safe fallback
+    try {
+      const composer = new EffectComposer(this.renderer);
+      const renderPass = new RenderPass(this.scene, this.camera);
+      const bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(window.innerWidth || 800, window.innerHeight || 450),
+        0.58,
+        0.42,
+        0.34
+      );
+      composer.addPass(renderPass);
+      composer.addPass(bloomPass);
+      this.composer = composer;
+      this.bloomPass = bloomPass;
+      this.useBloom = true;
+    } catch {
+      this.composer = null;
+      this.bloomPass = null;
+      this.useBloom = false;
+    }
+  }
+
+  public resize(width: number, height: number): void {
+    const w = Math.max(1, width);
+    const h = Math.max(1, height);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+
+    if (this.composer && this.bloomPass) {
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(w, h);
+      this.bloomPass.setSize(w, h);
+    }
+  }
+
+  public render(snap: SimSnapshot, dt: number): void {
+    const palette = ZONE_PALETTES[snap.zoneIndex % ZONE_PALETTES.length];
+    this.targetPrimary.setHex(palette.primaryHex);
+    this.targetSecondary.setHex(palette.secondaryHex);
+    this.targetFog.setHex(palette.fogHex);
+
+    const colorLerp = Math.min(1, dt * 1.4);
+    this.currentPrimary.lerp(this.targetPrimary, colorLerp);
+    this.currentSecondary.lerp(this.targetSecondary, colorLerp);
+    this.currentFog.lerp(this.targetFog, colorLerp);
+
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.copy(this.currentFog);
+    }
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(this.currentFog);
+    }
+    this.hemiLight.color.copy(this.currentPrimary);
+
+    // Update world scrolling & skyline
+    this.worldRig.update(
+      snap.stats.distance,
+      snap.time,
+      this.currentPrimary,
+      this.currentSecondary,
+      this.currentFog
+    );
+
+    // Update player supercar
+    const p = snap.player;
+    this.playerRig.root.position.set(p.x, 0, 0);
+    this.playerRig.update(
+      dt,
+      p.speed,
+      p.yaw,
+      p.roll,
+      p.pitch,
+      p.nitroActive,
+      p.drifting,
+      p.shields,
+      p.invulnTimer,
+      snap.time,
+      this.currentPrimary,
+      snap.phase === 'playing'
+    );
+
+    // Sync dynamic entities
+    this.syncTraffic(snap);
+    this.syncOrbs(snap);
+    this.syncBoostPads(snap);
+    this.syncLaserGates(snap);
+
+    // Emit continuous drift sparks & nitro exhaust
+    this.sparkAccum += dt;
+    if (snap.phase === 'playing') {
+      if (p.drifting && this.sparkAccum >= 0.025) {
+        this.particles.emitDriftSparks(p.x, p.yaw, p.nitroActive);
+        this.sparkAccum = 0;
+      } else if (p.nitroActive && this.sparkAccum >= 0.02) {
+        this.particles.emitNitroExhaust(p.x);
+        this.sparkAccum = 0;
+      }
+    }
+
+    // Trigger burst effects on sim events
+    for (const ev of snap.events) {
+      if (ev.type === 'smash') {
+        const hex = TRAFFIC_NEON_COLORS[ev.colorIndex % TRAFFIC_NEON_COLORS.length];
+        this.particles.emitExplosion(ev.x, ev.z, hex, 38);
+      } else if (ev.type === 'shieldBreak') {
+        this.particles.emitExplosion(ev.x, ev.z, 0x38bdf8, 28);
+        this.particles.spawnShockwave(p.x, 0, 0xff2e4c);
+      } else if (ev.type === 'crash') {
+        this.particles.emitExplosion(p.x, 0, 0xff2e4c, 46);
+      } else if (ev.type === 'nitroStart') {
+        this.particles.spawnShockwave(p.x, 1.5, 0x00f0ff);
+      } else if (ev.type === 'orb') {
+        this.particles.emitExplosion(ev.x, ev.z, 0xffd24c, 8);
+      }
+    }
+
+    this.particles.update(dt, p.speed);
+    this.updateCamera(snap, dt);
+
+    if (this.useBloom && this.composer) {
+      try {
+        this.composer.render();
+      } catch {
+        this.useBloom = false;
+        this.renderer.render(this.scene, this.camera);
+      }
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
+  private updateCamera(snap: SimSnapshot, dt: number): void {
+    const p = snap.player;
+    const isPortrait = this.camera.aspect < 0.85;
+
+    if (snap.phase === 'title') {
+      // Cinematic low-angle showcase orbit around the cruising supercar
+      const sway = Math.sin(snap.time * 0.45) * 2.6;
+      const targetFov = isPortrait ? 72 : 62;
+      this.camFov += (targetFov - this.camFov) * Math.min(1, dt * 4);
+      this.camera.fov = this.camFov;
+      this.camera.updateProjectionMatrix();
+
+      this.camera.position.set(p.x * 0.55 + sway, isPortrait ? 3.5 : 2.75, isPortrait ? 9.4 : 7.2);
+      this.camera.lookAt(p.x * 0.4, 1.15, -18);
+      this.camera.rotation.z = -sway * 0.018;
+      return;
+    }
+
+    // Dynamic chase cam
+    const targetCamX = p.x * 0.72;
+    this.camX += (targetCamX - this.camX) * Math.min(1, dt * 9.5);
+
+    const targetRoll = -p.roll * 0.48;
+    this.camRoll += (targetRoll - this.camRoll) * Math.min(1, dt * 8.5);
+
+    // FOV stretch (64° -> 86° during Nitro, slightly wider on portrait mobile so all 4 lanes stay readable!)
+    const baseFov = isPortrait ? 74 : 64;
+    const speedExtra = Math.min(8, Math.max(0, (p.speed - 62) * 0.22));
+    const nitroExtra = p.nitroActive ? 16 : p.boostTimer > 0 ? 7 : 0;
+    const targetFov = Math.min(92, baseFov + speedExtra + nitroExtra);
+    this.camFov += (targetFov - this.camFov) * Math.min(1, dt * 7.5);
+    this.camera.fov = this.camFov;
+    this.camera.updateProjectionMatrix();
+
+    // Micro camera shake during Nitro & impacts
+    const shakeAmt = snap.shakeIntensity * 0.32 + (p.nitroActive ? 0.055 : 0);
+    const sx = shakeAmt > 0 ? Math.sin(snap.time * 93) * shakeAmt : 0;
+    const sy = shakeAmt > 0 ? Math.cos(snap.time * 117) * shakeAmt * 0.75 : 0;
+
+    const camY = isPortrait ? 4.35 : 3.35;
+    const camZ = isPortrait ? 10.6 : 7.75 - (p.nitroActive ? 0.45 : 0);
+
+    this.camera.position.set(this.camX + sx, camY + sy, camZ);
+    this.camera.lookAt(p.x * 0.42, 1.05, -24);
+    this.camera.rotation.z += this.camRoll;
+  }
+
+  private syncTraffic(snap: SimSnapshot): void {
+    const alive = new Set<number>();
+    for (const car of snap.traffic) {
+      alive.add(car.id);
+      let mesh = this.trafficMeshes.get(car.id);
+      if (!mesh) {
+        mesh = createTrafficCarMesh(car.archetype, car.colorIndex);
+        this.scene.add(mesh);
+        this.trafficMeshes.set(car.id, mesh);
+      }
+      mesh.position.set(car.x, 0, car.z);
+    }
+    for (const [id, mesh] of this.trafficMeshes) {
+      if (!alive.has(id)) {
+        this.scene.remove(mesh);
+        this.trafficMeshes.delete(id);
+      }
+    }
+  }
+
+  private syncOrbs(snap: SimSnapshot): void {
+    const alive = new Set<number>();
+    for (const orb of snap.orbs) {
+      alive.add(orb.id);
+      let mesh = this.orbMeshes.get(orb.id);
+      if (!mesh) {
+        mesh = createOrbMesh();
+        this.scene.add(mesh);
+        this.orbMeshes.set(orb.id, mesh);
+      }
+      mesh.position.set(orb.x, Math.sin(orb.phase) * 0.18, orb.z);
+      mesh.rotation.y = orb.phase * 1.1;
+    }
+    for (const [id, mesh] of this.orbMeshes) {
+      if (!alive.has(id)) {
+        this.scene.remove(mesh);
+        this.orbMeshes.delete(id);
+      }
+    }
+  }
+
+  private syncBoostPads(snap: SimSnapshot): void {
+    const alive = new Set<number>();
+    for (const pad of snap.boostPads) {
+      alive.add(pad.id);
+      let mesh = this.padMeshes.get(pad.id);
+      if (!mesh) {
+        mesh = createBoostPadMesh();
+        this.scene.add(mesh);
+        this.padMeshes.set(pad.id, mesh);
+      }
+      mesh.position.set(pad.x, 0, pad.z);
+    }
+    for (const [id, mesh] of this.padMeshes) {
+      if (!alive.has(id)) {
+        this.scene.remove(mesh);
+        this.padMeshes.delete(id);
+      }
+    }
+  }
+
+  private syncLaserGates(snap: SimSnapshot): void {
+    const alive = new Set<number>();
+    for (const gate of snap.laserGates) {
+      alive.add(gate.id);
+      let mesh = this.gateMeshes.get(gate.id);
+      if (!mesh) {
+        mesh = createLaserGateMesh(gate.width);
+        this.scene.add(mesh);
+        this.gateMeshes.set(gate.id, mesh);
+      }
+      mesh.position.set(gate.x, 0, gate.z);
+    }
+    for (const [id, mesh] of this.gateMeshes) {
+      if (!alive.has(id)) {
+        this.scene.remove(mesh);
+        this.gateMeshes.delete(id);
+      }
+    }
+  }
+}

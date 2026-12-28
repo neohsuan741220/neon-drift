@@ -1,0 +1,281 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { chromium } from 'playwright';
+
+const TARGET_URL = process.env.TARGET_URL || '';
+const PORT = 4179;
+const LOCAL_URL = `http://127.0.0.1:${PORT}/`;
+const SHOT_DIR = '/workspace';
+
+function findCachedChromium() {
+  const cacheDir = path.join(process.env.HOME || '/home/box', '.cache', 'ms-playwright');
+  if (!fs.existsSync(cacheDir)) return undefined;
+  const entries = fs.readdirSync(cacheDir).filter((d) => d.startsWith('chromium-')).sort().reverse();
+  for (const dir of entries) {
+    const candidates = [
+      path.join(cacheDir, dir, 'chrome-linux', 'chrome'),
+      path.join(cacheDir, dir, 'chrome-linux64', 'chrome'),
+    ];
+    for (const c of candidates) {
+      if (fs.existsSync(c)) return c;
+    }
+  }
+  return undefined;
+}
+
+async function waitForServer(url, timeoutMs = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return;
+    } catch {
+      // retry
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`Preview server did not become ready at ${url}`);
+}
+
+async function checkCanvasVariance(page) {
+  const pngBuf = await page.screenshot({ type: 'png' });
+  const dataUrl = `data:image/png;base64,${pngBuf.toString('base64')}`;
+  return page.evaluate(async (src) => {
+    const img = new Image();
+    img.src = src;
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = reject;
+    });
+    const tmp = document.createElement('canvas');
+    tmp.width = 80;
+    tmp.height = 45;
+    const ctx = tmp.getContext('2d');
+    if (!ctx) return { ok: false, reason: 'no 2d ctx' };
+    ctx.drawImage(img, 0, 0, 80, 45);
+    const data = ctx.getImageData(0, 0, 80, 45).data;
+    let sum = 0;
+    let sumSq = 0;
+    let nonDark = 0;
+    const count = 80 * 45;
+    for (let i = 0; i < data.length; i += 4) {
+      const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      sum += lum;
+      sumSq += lum * lum;
+      if (lum > 24) nonDark++;
+    }
+    const mean = sum / count;
+    const std = Math.sqrt(Math.max(0, sumSq / count - mean * mean));
+    return { ok: nonDark > 250 && std > 15, mean: Number(mean.toFixed(1)), std: Number(std.toFixed(1)), nonDark };
+  }, dataUrl);
+}
+
+async function checkHudFontSizes(page) {
+  return page.evaluate(() => {
+    const hud = document.getElementById('hud');
+    if (!hud) return { ok: false, minPx: 0, offenders: ['no hud'] };
+    const offenders = [];
+    let minPx = 999;
+    for (const el of hud.querySelectorAll('*')) {
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') continue;
+      const directText = Array.from(el.childNodes)
+        .filter((n) => n.nodeType === Node.TEXT_NODE)
+        .map((n) => n.textContent?.trim() || '')
+        .join('');
+      if (!directText) continue;
+      const px = parseFloat(style.fontSize);
+      if (px < minPx) minPx = px;
+      if (px < 11) {
+        offenders.push(`${el.className || el.tagName}:${px}px ("${directText}")`);
+      }
+    }
+    return { ok: offenders.length === 0, minPx, offenders };
+  });
+}
+
+async function run() {
+  let server = null;
+  const url = TARGET_URL || LOCAL_URL;
+  if (!TARGET_URL) {
+    server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], {
+      stdio: 'pipe',
+    });
+    await waitForServer(LOCAL_URL);
+  }
+
+  const executablePath = findCachedChromium();
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath,
+    args: [
+      '--use-gl=angle',
+      '--use-angle=swiftshader',
+      '--enable-webgl',
+      '--ignore-gpu-blocklist',
+      '--no-sandbox',
+    ],
+  });
+
+  const consoleErrors = [];
+  const pageErrors = [];
+
+  try {
+    // 1. DESKTOP 800x450
+    const desktopCtx = await browser.newContext({ viewport: { width: 800, height: 450 } });
+    const page = await desktopCtx.newPage();
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(`[desktop] ${msg.text()}`);
+    });
+    page.on('pageerror', (err) => pageErrors.push(`[desktop] ${err.message}`));
+
+    await page.goto(url, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    if (!TARGET_URL) {
+      await page.screenshot({ path: path.join(SHOT_DIR, 'neon-drift-desktop-title.png') });
+    }
+
+    const titleVariance = await checkCanvasVariance(page);
+    console.log('Desktop title canvas check:', titleVariance);
+    if (!titleVariance.ok) throw new Error(`Canvas variance too low on title: ${JSON.stringify(titleVariance)}`);
+
+    // Start run
+    await page.click('#btn-play');
+    await page.waitForTimeout(300);
+
+    const fontCheck = await checkHudFontSizes(page);
+    console.log('Desktop HUD font check:', fontCheck);
+    if (!fontCheck.ok) throw new Error(`HUD font < 11px: ${JSON.stringify(fontCheck)}`);
+
+    // Steer + Drift
+    await page.keyboard.down('ShiftLeft');
+    await page.keyboard.down('ArrowRight');
+    await page.waitForTimeout(750);
+    const playSnap = await page.evaluate(() => window.__NEON_DRIFT__.getSnapshot());
+    console.log('Desktop play snap:', {
+      phase: playSnap.phase,
+      x: Number(playSnap.player.x.toFixed(2)),
+      dist: Math.round(playSnap.stats.distance),
+      drifting: playSnap.player.drifting,
+      nitro: Number(playSnap.player.nitro.toFixed(1)),
+    });
+    if (playSnap.phase !== 'playing' || playSnap.stats.distance < 20) {
+      throw new Error('Gameplay did not advance properly');
+    }
+    if (!TARGET_URL) {
+      await page.screenshot({ path: path.join(SHOT_DIR, 'neon-drift-desktop-play.png') });
+    }
+    await page.keyboard.up('ArrowRight');
+    await page.keyboard.up('ShiftLeft');
+
+    // Activate Nitro Overdrive
+    await page.keyboard.down('Space');
+    await page.waitForTimeout(350);
+    const nitroSnap = await page.evaluate(() => window.__NEON_DRIFT__.getSnapshot());
+    console.log('Desktop nitro snap:', {
+      nitroActive: nitroSnap.player.nitroActive,
+      speedKmh: Math.round(nitroSnap.player.speed * 3.6),
+    });
+    if (!nitroSnap.player.nitroActive) {
+      throw new Error('Nitro Overdrive did not activate');
+    }
+    if (!TARGET_URL) {
+      await page.screenshot({ path: path.join(SHOT_DIR, 'neon-drift-desktop-nitro.png') });
+    }
+    await page.keyboard.up('Space');
+
+    // If local full E2E, steer into traffic to verify Garage / Summary screen & Race Again
+    if (!TARGET_URL) {
+      let reachedGameOver = false;
+      for (let step = 0; step < 90; step++) {
+        const s = await page.evaluate(() => window.__NEON_DRIFT__.getSnapshot());
+        if (s.phase === 'gameover') {
+          reachedGameOver = true;
+          break;
+        }
+        // Pick closest upcoming traffic car and steer toward its x
+        const ahead = s.traffic
+          .filter((c) => c.z < 1 && c.z > -85)
+          .sort((a, b) => b.z - a.z)[0];
+        if (ahead) {
+          const diff = ahead.x - s.player.x;
+          await page.keyboard.up('ArrowLeft');
+          await page.keyboard.up('ArrowRight');
+          if (diff < -0.35) await page.keyboard.down('ArrowLeft');
+          else if (diff > 0.35) await page.keyboard.down('ArrowRight');
+        }
+        await page.waitForTimeout(160);
+      }
+      await page.keyboard.up('ArrowLeft');
+      await page.keyboard.up('ArrowRight');
+      console.log('Reached Game Over / Garage:', reachedGameOver);
+      if (!reachedGameOver) {
+        throw new Error('Did not reach Game Over screen within test window');
+      }
+      const upgradeCards = await page.locator('.upgrade-card').count();
+      console.log('Garage upgrade cards:', upgradeCards);
+      if (upgradeCards !== 4) throw new Error(`Expected 4 upgrade cards, got ${upgradeCards}`);
+
+      await page.click('#btn-race-again');
+      await page.waitForTimeout(250);
+      const restarted = await page.evaluate(() => window.__NEON_DRIFT__.getSnapshot().phase);
+      if (restarted !== 'playing') throw new Error('Race Again did not restart gameplay');
+    }
+
+    await desktopCtx.close();
+
+    // 2. MOBILE 390x844 (iPhone portrait)
+    const mobileCtx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+      deviceScaleFactor: 2,
+    });
+    const mPage = await mobileCtx.newPage();
+    mPage.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(`[mobile] ${msg.text()}`);
+    });
+    mPage.on('pageerror', (err) => pageErrors.push(`[mobile] ${err.message}`));
+
+    await mPage.goto(url, { waitUntil: 'networkidle' });
+    await mPage.waitForTimeout(600);
+    await mPage.tap('#btn-play');
+    await mPage.waitForTimeout(300);
+
+    const driftVisible = await mPage.locator('#btn-drift').isVisible();
+    const nitroVisible = await mPage.locator('#btn-nitro').isVisible();
+    console.log('Mobile touch buttons visible:', { driftVisible, nitroVisible });
+    if (!driftVisible || !nitroVisible) throw new Error('Mobile touch controls not visible');
+
+    // Simulate horizontal drag + drift hold
+    await mPage.mouse.move(195, 420);
+    await mPage.mouse.down();
+    await mPage.mouse.move(280, 420, { steps: 6 });
+    await mPage.waitForTimeout(450);
+    if (!TARGET_URL) {
+      await mPage.screenshot({ path: path.join(SHOT_DIR, 'neon-drift-mobile-play.png') });
+    }
+    await mPage.mouse.up();
+
+    const mVariance = await checkCanvasVariance(mPage);
+    console.log('Mobile play canvas check:', mVariance);
+    if (!mVariance.ok) throw new Error(`Mobile canvas variance too low: ${JSON.stringify(mVariance)}`);
+
+    await mobileCtx.close();
+
+    if (consoleErrors.length > 0 || pageErrors.length > 0) {
+      throw new Error(`Errors detected:\nConsole: ${consoleErrors.join('; ')}\nPage: ${pageErrors.join('; ')}`);
+    }
+    console.log('ALL PLAYWRIGHT E2E CHECKS PASSED (0 console errors, 0 page errors)!');
+  } finally {
+    await browser.close();
+    if (server) server.kill('SIGTERM');
+  }
+}
+
+run().catch((err) => {
+  console.error('E2E FAILED:', err);
+  process.exit(1);
+});
