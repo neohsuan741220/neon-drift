@@ -133,3 +133,19 @@ describe('CrazyGamesSDKWrapper', () => {
     expect(failEvents).toEqual(['start', 'err']);
   });
 });
+
+describe('CrazyGamesSDKWrapper pre-init safety',
+  () => {
+    it('treats an SDK whose module getters throw before init as unavailable instead of throwing', () => {
+      const sdk = {
+        environment: 'local',
+        get ad(): never { throw { code: 'sdkNotInitialized' }; },
+        get game(): never { throw { code: 'sdkNotInitialized' }; },
+      };
+      const wrapper = new CrazyGamesSDKWrapper({ sdk: sdk as never });
+      expect(() => wrapper.isAvailable()).not.toThrow();
+      expect(wrapper.isAvailable()).toBe(false);
+      expect(() => wrapper.gameplayStart()).not.toThrow();
+      expect(wrapper.canRequestMidgameAd(3).allowed).toBe(false);
+    });
+  });

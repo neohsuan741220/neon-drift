@@ -90,6 +90,14 @@ export class CrazyGamesSDKWrapper {
   public isAvailable(): boolean {
     const sdk = this.resolveSdk();
     if (!sdk) return false;
+    // The v3 SDK throws "CrazySDK is not initialized yet" from its module getters
+    // until init() has resolved; treat that as unavailable instead of throwing.
+    try {
+      void sdk.ad;
+      void sdk.game;
+    } catch {
+      return false;
+    }
     // 'crazygames' (portal) and 'local' (localhost / CrazyGames QA tool) are both usable;
     // only an explicitly disabled SDK is treated as unavailable.
     if (sdk.environment === 'disabled') return false;
