@@ -220,7 +220,7 @@ export class NeonSceneRenderer {
       } else if (ev.type === 'crash') {
         this.particles.emitExplosion(p.x, 0, 0xff2e4c, 46);
       } else if (ev.type === 'nitroStart') {
-        this.particles.spawnShockwave(p.x, 1.5, 0x00f0ff, 0.55);
+        this.particles.spawnShockwave(p.x, 1.5, 0x00f0ff, 0.3);
       } else if (ev.type === 'orb') {
         this.particles.emitCoinSparkle(ev.x, ev.z);
       }

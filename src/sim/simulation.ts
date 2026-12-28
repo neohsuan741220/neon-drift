@@ -47,6 +47,8 @@ export class NeonDriftSim {
   private wavesInGroup = 0;
   private driftReleaseTimer = 0;
   private nitroWarned = false;
+  private timeSinceNitroEnd = Infinity;
+  private pendingDistanceCredits = 0;
   private crashTimer = 0;
   private deathCause: string | null = null;
   private missions: RunMission[] = [];
@@ -158,12 +160,33 @@ export class NeonDriftSim {
   public pause(): void { if (this.phase === 'playing') this.phase = 'paused'; }
   public resume(): void { if (this.phase === 'paused') this.phase = 'playing'; }
 
+  public revive(): boolean {
+    if (this.phase !== 'gameover' && this.phase !== 'crashing') return false;
+    if (this.pendingDistanceCredits > 0) {
+      this.stats.creditsEarned = Math.max(0, this.stats.creditsEarned - this.pendingDistanceCredits);
+      this.pendingDistanceCredits = 0;
+    }
+    this.phase = 'playing';
+    this.crashTimer = 0;
+    this.deathCause = null;
+    this.player.shields = 1;
+    this.player.invulnTimer = 2.6;
+    this.player.speed = Math.max(this.derived.baseSpeed, this.player.speed * 0.85);
+    this.traffic = this.traffic.filter((c) => c.z <= -32 || c.z >= 16);
+    this.laserGates = this.laserGates.filter((g) => g.z <= -32 || g.z >= 16);
+    this.shakeIntensity = 0;
+    this.flashAlpha = 0;
+    return true;
+  }
+
   public startRun(seed?: number, runIndex = 0): void {
     this.missions = createMissions(runIndex);
     this.deathCause = null;
     this.crashTimer = 0;
     this.driftReleaseTimer = 0;
     this.nitroWarned = false;
+    this.timeSinceNitroEnd = Infinity;
+    this.pendingDistanceCredits = 0;
     this.corridorLane = 1;
     this.wavesInGroup = 0;
     this.passClearances.clear();
@@ -288,8 +311,11 @@ export class NeonDriftSim {
       if (p.nitro <= 0) {
         p.nitro = 0;
         p.nitroActive = false;
+        this.timeSinceNitroEnd = 0;
         this.events.push({ type: 'nitroEnd' });
       }
+    } else if (Number.isFinite(this.timeSinceNitroEnd)) {
+      this.timeSinceNitroEnd += dt;
     }
 
     p.nitroRemaining = p.nitroActive ? p.nitro / this.derived.nitroDrainRate : 0;
@@ -850,10 +876,12 @@ export class NeonDriftSim {
     } else {
       // Finalize run credits (add distance bonus)
       const distanceCredits = Math.floor(this.stats.distance / 25);
+      this.pendingDistanceCredits = distanceCredits;
       this.stats.creditsEarned += distanceCredits;
       this.phase = 'crashing';
       this.crashTimer = 0.6;
-      this.deathCause = car ? `${car.archetype.toUpperCase()} collision` : 'LASER GATE collision';
+      const baseCause = car ? `${car.archetype.toUpperCase()} collision` : 'LASER GATE collision';
+      this.deathCause = this.timeSinceNitroEnd <= 0.75 ? `NITRO JUST ENDED · ${baseCause}` : baseCause;
       p.nitroActive = false;
       p.drifting = false;
       this.shakeIntensity = 1.0;

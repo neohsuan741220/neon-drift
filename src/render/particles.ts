@@ -168,7 +168,7 @@ export class ParticleSystem {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const mesh = new THREE.Mesh(new THREE.RingGeometry(0.6, 1.1, 24), mat);
+    const mesh = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.78, 24), mat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(x, 0.25, z);
     this.group.add(mesh);
@@ -218,7 +218,7 @@ export class ParticleSystem {
         this.shockwaves.splice(i, 1);
       } else {
         const progress = 1 - sw.life / sw.maxLife;
-        const scale = 1 + progress * 9.5;
+        const scale = 1 + progress * 3.8;
         sw.mesh.scale.set(scale, scale, 1);
         sw.mat.opacity = (1 - progress) * sw.opacity;
       }

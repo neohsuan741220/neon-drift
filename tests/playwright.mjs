@@ -159,6 +159,10 @@ async function run() {
     await page.evaluate(() => window.dispatchEvent(new Event('blur')));
     if (await page.evaluate(() => window.__NEON_DRIFT__.getSnapshot().phase) !== 'paused') throw new Error('Blur did not pause');
     await page.click('#btn-resume');
+    await page.waitForTimeout(100);
+    const countdownVis = await page.locator('#countdown-overlay').isVisible();
+    if (!countdownVis) throw new Error('Resume countdown overlay did not appear');
+    await page.waitForTimeout(950);
 
     // Steer + Drift
     await page.keyboard.down('ShiftLeft');

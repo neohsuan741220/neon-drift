@@ -12,6 +12,7 @@ export class NeonAudioEngine {
   private driftGain: GainNode | null = null;
 
   private muted = false;
+  private externalMuted = false;
   private unlocked = false;
   private nextBassTime = 0;
   private paused = false;
@@ -28,11 +29,21 @@ export class NeonAudioEngine {
     return this.muted;
   }
 
+  private applyMasterGain(): void {
+    if (this.masterGain && this.ctx) {
+      const target = (this.muted || this.externalMuted) ? 0 : 0.42;
+      this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.03);
+    }
+  }
+
   public setMuted(muted: boolean): void {
     this.muted = muted;
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.42, this.ctx.currentTime, 0.03);
-    }
+    this.applyMasterGain();
+  }
+
+  public setExternalMute(muted: boolean): void {
+    this.externalMuted = muted;
+    this.applyMasterGain();
   }
 
   public setPaused(paused: boolean): void {
@@ -62,7 +73,7 @@ export class NeonAudioEngine {
       const ctx = new AudioCtx();
       this.ctx = ctx;
       const master = ctx.createGain();
-      master.gain.value = this.muted ? 0 : 0.42;
+      master.gain.value = (this.muted || this.externalMuted) ? 0 : 0.42;
       master.connect(ctx.destination);
       this.masterGain = master;
 
@@ -203,16 +214,18 @@ export class NeonAudioEngine {
     osc.stop(now + 0.19);
   }
 
-  public handleEvents(events: readonly SimEvent[]): void {
+  public handleEvents(events: readonly SimEvent[], playerX = 0): void {
     if (!this.ctx || !this.masterGain || this.muted) return;
     for (const ev of events) {
       switch (ev.type) {
         case 'orb':
           this.playChime(660, 990, 0.09, 0.14);
           break;
-        case 'nearMiss':
-          this.playChime(520 + ev.combo * 45, 1040 + ev.combo * 55, 0.14, 0.22);
+        case 'nearMiss': {
+          const pan = Math.max(-0.85, Math.min(0.85, (ev.x - playerX) / 4.2));
+          this.playChime(520 + ev.combo * 45, 1040 + ev.combo * 55, 0.14, 0.22, 0, pan);
           break;
+        }
         case 'boostPad':
           this.playChime(440, 1320, 0.2, 0.22);
           break;
@@ -249,7 +262,7 @@ export class NeonAudioEngine {
     }
   }
 
-  private playChime(f0: number, f1: number, dur: number, vol: number, delay = 0): void {
+  private playChime(f0: number, f1: number, dur: number, vol: number, delay = 0, pan = 0): void {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime + delay;
     const osc = this.ctx.createOscillator();
@@ -260,7 +273,14 @@ export class NeonAudioEngine {
     gain.gain.setValueAtTime(vol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    if (pan !== 0 && typeof this.ctx.createStereoPanner === 'function') {
+      const panner = this.ctx.createStereoPanner();
+      panner.pan.setValueAtTime(pan, now);
+      gain.connect(panner);
+      panner.connect(this.masterGain);
+    } else {
+      gain.connect(this.masterGain);
+    }
     osc.start(now);
     osc.stop(now + dur + 0.01);
   }

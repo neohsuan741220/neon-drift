@@ -130,14 +130,14 @@ export function createOrbMesh(): THREE.Group {
 const padBaseMat = new THREE.MeshStandardMaterial({
   color: 0x052e2b,
   emissive: 0x00ff9d,
-  emissiveIntensity: 1.1,
+  emissiveIntensity: 0.62,
   roughness: 0.2,
 });
 
 const padChevronMat = new THREE.MeshBasicMaterial({
   color: 0x99ffe0,
   transparent: true,
-  opacity: 0.72,
+  opacity: 0.52,
   blending: THREE.AdditiveBlending,
 });
 
