@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#09071a" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2309071a'/%3E%3Cpath d='M14 44 L24 20 L40 20 L50 44 Z' fill='none' stroke='%2300f0ff' stroke-width='5'/%3E%3Crect x='20' y='34' width='24' height='5' rx='2' fill='%23ff2a85'/%3E%3C/svg%3E" />
+    <title>NEON OVERDRIVE — 3D Drift & Nitro Arcade</title>
+    <script type="module" crossorigin src="./assets/index-rIUnh1av.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/three-BFnBbxgJ.js">
+    <link rel="stylesheet" crossorigin href="./assets/index-BHdzNryE.css">
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="webgl-canvas" aria-label="NEON OVERDRIVE 3D Canvas"></canvas>
+      <canvas id="fx-canvas" aria-hidden="true"></canvas>
+
+      <!-- Gameplay HUD -->
+      <div id="hud" class="hud hidden">
+        <div class="hud-top">
+          <div class="hud-panel hud-left">
+            <div class="score-row">
+              <span class="label">SCORE</span>
+              <span id="hud-score" class="score-value">0</span>
+              <span id="hud-combo" class="combo-pill hidden">x2</span>
+            </div>
+            <div class="sub-row">
+              <span id="hud-dist" class="sub-stat">0 m</span>
+              <span class="dot">·</span>
+              <span id="hud-zone" class="zone-pill">NEON EXPRESSWAY</span>
+            </div>
+          </div>
+
+          <div class="hud-panel hud-right">
+            <div class="shield-row" aria-label="Shields">
+              <span class="label">SHIELD</span>
+              <div id="hud-shields" class="shield-pips"></div>
+            </div>
+            <div class="right-bottom-row">
+              <span id="hud-credits" class="credits-pill">₵ 0</span>
+              <button id="btn-mute" class="icon-btn" type="button" aria-label="Toggle Mute">SFX ON</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="callout-layer" class="callout-layer" aria-live="polite"></div>
+
+        <div class="hud-bottom">
+          <div class="hud-panel speed-panel">
+            <div class="speed-line">
+              <span id="hud-speed" class="speed-value">220</span>
+              <span class="speed-unit">KM/H</span>
+            </div>
+            <div class="nitro-wrap">
+              <div class="nitro-header">
+                <span class="label">NITRO</span>
+                <span id="hud-nitro-status" class="nitro-status">CHARGE</span>
+              </div>
+              <div class="nitro-track">
+                <div id="hud-nitro-fill" class="nitro-fill"></div>
+                <div class="nitro-threshold"></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="touch-controls" class="touch-controls">
+            <button id="btn-drift" class="touch-btn drift-btn" type="button">DRIFT</button>
+            <button id="btn-nitro" class="touch-btn nitro-btn" type="button">NITRO</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Title Overlay (live 3D backdrop behind) -->
+      <div id="title-overlay" class="overlay title-overlay">
+        <div class="title-top-bar">
+          <div id="title-best" class="best-pill hidden">BEST 0 · ₵ 0</div>
+          <button id="btn-title-mute" class="icon-btn" type="button">SFX ON</button>
+        </div>
+
+        <div class="title-center">
+          <div class="title-kicker">3D CYBERPUNK ARCADE RACER</div>
+          <h1 class="game-title">NEON<span>OVERDRIVE</span></h1>
+          <p class="title-tagline">Drift to charge Nitro. Smash traffic in Overdrive.</p>
+          <button id="btn-play" class="cta-btn" type="button">PLAY</button>
+        </div>
+
+        <div class="controls-bar">
+          <span class="desktop-hint">A / D or ← / → Steer · Hold SHIFT / ↓ Drift · SPACE / ↑ Nitro</span>
+          <span class="mobile-hint">Drag Left/Right to Steer · Hold DRIFT · Tap NITRO</span>
+        </div>
+      </div>
+
+      <!-- Garage / End-of-Run Overlay -->
+      <div id="gameover-overlay" class="overlay gameover-overlay hidden">
+        <div class="garage-card">
+          <div class="garage-header">
+            <div>
+              <div class="garage-kicker">RUN COMPLETE</div>
+              <h2 class="garage-title">GARAGE &amp; UPGRADES</h2>
+            </div>
+            <div class="bank-box">
+              <span class="label">BANK</span>
+              <span id="go-bank" class="bank-value">₵ 0</span>
+            </div>
+          </div>
+
+          <div class="summary-grid">
+            <div class="stat-tile">
+              <span class="label">SCORE</span>
+              <span id="go-score" class="stat-big">0</span>
+            </div>
+            <div class="stat-tile">
+              <span class="label">BEST</span>
+              <span id="go-best" class="stat-big accent">0</span>
+            </div>
+            <div class="stat-tile">
+              <span class="label">DISTANCE</span>
+              <span id="go-dist" class="stat-big">0 m</span>
+            </div>
+            <div class="stat-tile">
+              <span class="label">EARNED</span>
+              <span id="go-earned" class="stat-big gold">+₵ 0</span>
+            </div>
+          </div>
+
+          <div class="highlights-line" id="go-highlights">Near Misses: 0 · Smashes: 0 · Max Combo: x1</div>
+
+          <div id="upgrade-grid" class="upgrade-grid"></div>
+
+          <div class="garage-actions">
+            <button id="btn-race-again" class="cta-btn small" type="button">RACE AGAIN</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </body>
+</html>
