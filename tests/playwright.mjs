@@ -308,6 +308,8 @@ async function run() {
     await mPage.locator('#btn-garage-title').scrollIntoViewIfNeeded();
     await mPage.tap('#btn-garage-title');
     await mPage.tap('#btn-play');
+    await mPage.waitForSelector('#hud:not(.hidden)', { timeout: 15000 });
+    await mPage.waitForTimeout(250);
 
     const mVariance = await checkCanvasVariance(mPage);
     console.log('Mobile play canvas check:', mVariance);

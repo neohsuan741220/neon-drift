@@ -13,6 +13,7 @@ export class NeonAudioEngine {
 
   private muted = false;
   private externalMuted = false;
+  private platformMuted = false;
   private unlocked = false;
   private nextBassTime = 0;
   private paused = false;
@@ -26,12 +27,16 @@ export class NeonAudioEngine {
   }
 
   public isMuted(): boolean {
-    return this.muted;
+    return this.muted || this.platformMuted;
+  }
+
+  public isPlatformMuted(): boolean {
+    return this.platformMuted;
   }
 
   private applyMasterGain(): void {
     if (this.masterGain && this.ctx) {
-      const target = (this.muted || this.externalMuted) ? 0 : 0.42;
+      const target = (this.muted || this.externalMuted || this.platformMuted) ? 0 : 0.42;
       this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.03);
     }
   }
@@ -43,6 +48,11 @@ export class NeonAudioEngine {
 
   public setExternalMute(muted: boolean): void {
     this.externalMuted = muted;
+    this.applyMasterGain();
+  }
+
+  public setPlatformMute(muted: boolean): void {
+    this.platformMuted = muted;
     this.applyMasterGain();
   }
 
@@ -73,7 +83,7 @@ export class NeonAudioEngine {
       const ctx = new AudioCtx();
       this.ctx = ctx;
       const master = ctx.createGain();
-      master.gain.value = (this.muted || this.externalMuted) ? 0 : 0.42;
+      master.gain.value = (this.muted || this.externalMuted || this.platformMuted) ? 0 : 0.42;
       master.connect(ctx.destination);
       this.masterGain = master;
 

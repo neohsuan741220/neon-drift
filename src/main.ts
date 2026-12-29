@@ -4,7 +4,7 @@ import { NeonSceneRenderer } from './render/scene';
 import { SpeedLineOverlay } from './render/speedLines';
 import { DrivingInput } from './input';
 import { advanceTutorial, getTutorialCue, TUTORIAL_HINT_DELAY_SEC, type TutorialStep } from './onboarding';
-import { crazySDK } from './sdk/crazygames';
+import { crazySDK, type AdErrorCode } from './sdk/crazygames';
 import { COMBO_DURATION, NeonDriftSim } from './sim/simulation';
 import {
   NITRO_MIN_ACTIVATE,
@@ -54,6 +54,8 @@ const btnRaceAgain = document.getElementById('btn-race-again') as HTMLButtonElem
 const rewardedActions = document.getElementById('rewarded-actions') as HTMLElement;
 const btnReviveAd = document.getElementById('btn-revive-ad') as HTMLButtonElement;
 const btnDoubleCoinsAd = document.getElementById('btn-double-coins-ad') as HTMLButtonElement;
+const adStatusMsg = document.getElementById('ad-status-msg') as HTMLElement;
+const adBlockingOverlay = document.getElementById('ad-blocking-overlay') as HTMLElement;
 
 const goBank = document.getElementById('go-bank') as HTMLElement;
 const goScore = document.getElementById('go-score') as HTMLElement;
@@ -70,7 +72,14 @@ const sceneRenderer = new NeonSceneRenderer(webglCanvas);
 const speedLines = new SpeedLineOverlay(fxCanvas);
 const audio = new NeonAudioEngine(save.muted);
 
-void crazySDK.init();
+crazySDK.onPlatformMuteChange((muted) => {
+  audio.setPlatformMute(muted);
+  syncMuteButtons();
+});
+void crazySDK.init().then(() => {
+  syncMuteButtons();
+  updateRewardedButtons();
+});
 
 const inputController = new DrivingInput(
   webglCanvas,
@@ -92,8 +101,48 @@ let resumeCountdown = 0;
 let adInProgress = false;
 let revivedThisRun = false;
 let doubledCoinsThisRun = false;
+let reviveAdFailedThisRun = false;
+let doubleCoinsAdFailedThisRun = false;
+let shopUsedSinceDeath = false;
+let runCreditsBankedThisRun = 0;
 let lastRunCreditsEarned = 0;
+let runToken = 0;
 let lastPhase = sim.getSnapshot().phase;
+
+function setAdStatus(message: string): void {
+  if (!message) {
+    adStatusMsg.textContent = '';
+    adStatusMsg.classList.add('hidden');
+  } else {
+    adStatusMsg.textContent = message;
+    adStatusMsg.classList.remove('hidden');
+  }
+}
+
+function setAdInProgress(active: boolean): void {
+  adInProgress = active;
+  adBlockingOverlay.classList.toggle('hidden', !active);
+  if (active) {
+    inputController.clear();
+  }
+  updateRewardedButtons();
+}
+
+function restoreAudioAfterAd(): void {
+  if (!document.hidden) {
+    audio.setExternalMute(false);
+    if (sim.getSnapshot().phase !== 'paused') {
+      audio.setPaused(false);
+    }
+  }
+}
+
+function formatAdErrorMessage(code?: AdErrorCode): string {
+  if (code === 'adsDisabled') return 'Ads are disabled on this platform.';
+  if (code === 'adblock') return 'Ad blocker detected — disable it to unlock bonus rewards.';
+  if (code === 'timeout') return 'Ad timed out — please continue or try again next run.';
+  return 'Ad unavailable right now — continue racing normally.';
+}
 
 function element(id: string): HTMLElement {
   const node = document.getElementById(id);
@@ -124,6 +173,7 @@ function startResumeCountdown(seconds = 0.9): void {
 }
 
 function setPaused(paused: boolean, withCountdown = true): void {
+  if (adInProgress) return;
   if (paused) {
     resumeCountdown = 0;
     countdownOverlay.classList.add('hidden');
@@ -145,6 +195,8 @@ function setPaused(paused: boolean, withCountdown = true): void {
 }
 
 function toTitle(): void {
+  if (adInProgress) return;
+  runToken++;
   resumeCountdown = 0;
   countdownOverlay.classList.add('hidden');
   inputController.clear();
@@ -198,11 +250,17 @@ function renderCars(): void {
     card.addEventListener('mouseleave', () => sim.setCar(save.selectedCar));
 
     button.addEventListener('click', () => {
+      if (adInProgress) return;
       const wasOwned = save.unlockedCars.includes(id);
+      const prevSelected = save.selectedCar;
       save = selectCar(save, id);
       const unlockedNow = !wasOwned && save.unlockedCars.includes(id);
       if (unlockedNow) {
         crazySDK.happytime();
+      }
+      if (sim.getSnapshot().phase === 'gameover' && (unlockedNow || save.selectedCar !== prevSelected)) {
+        shopUsedSinceDeath = true;
+        updateRewardedButtons();
       }
       sim.setCar(save.selectedCar);
       goBank.textContent = `₵ ${save.credits.toLocaleString()}`;
@@ -216,7 +274,9 @@ function renderCars(): void {
 }
 
 function openGarage(): void {
-  crazySDK.gameplayStop();
+  if (adInProgress) return;
+  crazySDK.gameplayStop(true);
+  setAdStatus('');
   titleOverlay.classList.add('hidden');
   element('garage-kicker').textContent = 'BUILD YOUR NEXT RUN';
   element('run-summary').classList.add('hidden');
@@ -232,13 +292,18 @@ function openGarage(): void {
 }
 
 function syncMuteButtons(): void {
-  const label = save.muted ? 'AUDIO OFF' : 'AUDIO ON';
+  const platformMuted = audio.isPlatformMuted();
+  const label = platformMuted ? 'MUTED (SITE)' : save.muted ? 'AUDIO OFF' : 'AUDIO ON';
   btnMute.textContent = label;
   btnTitleMute.textContent = label;
   btnPauseMute.textContent = label;
+  btnMute.disabled = platformMuted;
+  btnTitleMute.disabled = platformMuted;
+  btnPauseMute.disabled = platformMuted;
 }
 
 function toggleMute(): void {
+  if (audio.isPlatformMuted()) return;
   audio.unlock();
   save = { ...save, muted: !save.muted };
   audio.setMuted(save.muted);
@@ -308,11 +373,16 @@ function renderUpgradeGrid(): void {
       btn.textContent = `₵ ${cost}`;
       btn.disabled = save.credits < cost;
       btn.addEventListener('click', () => {
+        if (adInProgress) return;
         audio.unlock();
         const res = purchaseUpgrade(save, spec.key);
         if (res.purchased) {
           save = res.save;
           sim.setUpgrades(save.upgrades);
+          if (sim.getSnapshot().phase === 'gameover') {
+            shopUsedSinceDeath = true;
+            updateRewardedButtons();
+          }
           goBank.textContent = `₵ ${save.credits.toLocaleString()}`;
           renderUpgradeGrid();
           renderCars();
@@ -327,9 +397,30 @@ function renderUpgradeGrid(): void {
 }
 
 function updateRewardedButtons(): void {
-  const sdkReady = crazySDK.isAvailable();
-  const canRevive = sdkReady && !revivedThisRun;
-  const canDouble = sdkReady && !doubledCoinsThisRun && lastRunCreditsEarned > 0;
+  const isGameOver = sim.getSnapshot().phase === 'gameover';
+  const capability = crazySDK.getAdCapability();
+  const adsReady = isGameOver && crazySDK.areAdsAvailable();
+
+  if (!isGameOver || !crazySDK.isAvailable() || capability === 'disabled_session') {
+    btnReviveAd.classList.add('hidden');
+    btnDoubleCoinsAd.classList.add('hidden');
+    rewardedActions.classList.add('hidden');
+    if (capability === 'disabled_session' && isGameOver) {
+      setAdStatus('');
+    }
+    return;
+  }
+
+  if (capability === 'adblock') {
+    btnReviveAd.classList.add('hidden');
+    btnDoubleCoinsAd.classList.add('hidden');
+    rewardedActions.classList.add('hidden');
+    setAdStatus('Ad blocker detected — disable it to unlock bonus rewards.');
+    return;
+  }
+
+  const canRevive = adsReady && !revivedThisRun && !shopUsedSinceDeath && !doubledCoinsThisRun && !reviveAdFailedThisRun;
+  const canDouble = adsReady && !doubledCoinsThisRun && !doubleCoinsAdFailedThisRun && lastRunCreditsEarned > 0;
   btnReviveAd.classList.toggle('hidden', !canRevive);
   btnReviveAd.disabled = adInProgress || !canRevive;
   btnDoubleCoinsAd.classList.toggle('hidden', !canDouble);
@@ -338,10 +429,14 @@ function updateRewardedButtons(): void {
 }
 
 function showGameOver(snap: SimSnapshot): void {
-  crazySDK.gameplayStop();
+  crazySDK.gameplayStop(true);
   const prevBest = save.bestScore;
+  const deltaCredits = Math.max(0, snap.stats.creditsEarned - runCreditsBankedThisRun);
+  runCreditsBankedThisRun += deltaCredits;
   lastRunCreditsEarned = snap.stats.creditsEarned;
-  save = applyRunResult(save, snap.stats.score, snap.stats.distance, snap.stats.creditsEarned);
+  shopUsedSinceDeath = false;
+  setAdStatus('');
+  save = applyRunResult(save, snap.stats.score, snap.stats.distance, deltaCredits);
   if (save.bestScore > prevBest && prevBest > 0) {
     crazySDK.happytime();
   }
@@ -390,12 +485,18 @@ function createRunSeed(runsStarted: number): number {
 }
 
 function beginRunNow(): void {
+  runToken++;
   inputController.clear();
   resumeCountdown = 0;
   countdownOverlay.classList.add('hidden');
   revivedThisRun = false;
   doubledCoinsThisRun = false;
+  reviveAdFailedThisRun = false;
+  doubleCoinsAdFailedThisRun = false;
+  shopUsedSinceDeath = false;
+  runCreditsBankedThisRun = 0;
   lastRunCreditsEarned = 0;
+  setAdStatus('');
   audio.setExternalMute(false);
   audio.setPaused(false);
   audio.unlock();
@@ -403,16 +504,19 @@ function beginRunNow(): void {
   tutorialStep = save.tutorialSeen ? 3 : 0;
   tutorialStepElapsed = 0;
   calloutLayer.innerHTML = '';
+  missionHud.dataset.key = '';
   sim.setUpgrades(save.upgrades);
   sim.setCar(save.selectedCar);
   sim.startRun(createRunSeed(save.runsStarted), save.runsStarted);
-  tutorialStartX = sim.getSnapshot().player.x;
+  const freshSnap = sim.getSnapshot();
+  tutorialStartX = freshSnap.player.x;
   save = { ...save, runsStarted: save.runsStarted + 1 };
   writeSave(save);
   lastPhase = 'playing';
   titleOverlay.classList.add('hidden');
   gameoverOverlay.classList.add('hidden');
   hudEl.classList.remove('hidden');
+  updateHud(freshSnap);
   crazySDK.gameplayStart();
 }
 
@@ -425,8 +529,8 @@ function startRace(): void {
     return;
   }
 
-  adInProgress = true;
-  crazySDK.gameplayStop();
+  setAdInProgress(true);
+  crazySDK.gameplayStop(true);
   void crazySDK
     .requestMidgameAd(nextRunNumber, {
       onAdStarted: () => {
@@ -434,24 +538,24 @@ function startRace(): void {
         audio.setPaused(true);
       },
       onAdFinished: () => {
-        audio.setExternalMute(false);
-        audio.setPaused(false);
+        restoreAudioAfterAd();
       },
       onAdError: () => {
-        audio.setExternalMute(false);
-        audio.setPaused(false);
+        restoreAudioAfterAd();
       },
     })
     .finally(() => {
-      adInProgress = false;
+      setAdInProgress(false);
       beginRunNow();
     });
 }
 
 btnReviveAd.addEventListener('click', () => {
-  if (adInProgress || revivedThisRun || !crazySDK.isAvailable()) return;
-  adInProgress = true;
-  updateRewardedButtons();
+  if (adInProgress || revivedThisRun || shopUsedSinceDeath || doubledCoinsThisRun || !crazySDK.areAdsAvailable()) return;
+  const activeRunToken = runToken;
+  setAdStatus('');
+  setAdInProgress(true);
+  crazySDK.gameplayStop(true);
   void crazySDK
     .requestRewardedAd({
       onAdStarted: () => {
@@ -459,13 +563,12 @@ btnReviveAd.addEventListener('click', () => {
         audio.setPaused(true);
       },
       onAdFinished: () => {
-        audio.setExternalMute(false);
-        audio.setPaused(false);
+        restoreAudioAfterAd();
+        if (activeRunToken !== runToken) return;
         if (sim.revive()) {
           revivedThisRun = true;
-          // Reverse the premature banking from the first crash so final game over banks accurately
-          save = { ...save, credits: Math.max(0, save.credits - lastRunCreditsEarned) };
-          writeSave(save);
+          // Credits earned before death remain tracked in runCreditsBankedThisRun;
+          // final Game Over will bank only the incremental delta earned after revive.
           gameoverOverlay.classList.add('hidden');
           hudEl.classList.remove('hidden');
           lastPhase = 'playing';
@@ -474,21 +577,24 @@ btnReviveAd.addEventListener('click', () => {
           pushCallout('REVIVED! SHIELD RESTORED', 'smash');
         }
       },
-      onAdError: () => {
-        audio.setExternalMute(false);
-        audio.setPaused(false);
+      onAdError: (_err, code) => {
+        restoreAudioAfterAd();
+        if (activeRunToken !== runToken) return;
+        reviveAdFailedThisRun = true;
+        setAdStatus(formatAdErrorMessage(code));
       },
     })
     .finally(() => {
-      adInProgress = false;
-      updateRewardedButtons();
+      setAdInProgress(false);
     });
 });
 
 btnDoubleCoinsAd.addEventListener('click', () => {
-  if (adInProgress || doubledCoinsThisRun || lastRunCreditsEarned <= 0 || !crazySDK.isAvailable()) return;
-  adInProgress = true;
-  updateRewardedButtons();
+  if (adInProgress || doubledCoinsThisRun || lastRunCreditsEarned <= 0 || !crazySDK.areAdsAvailable()) return;
+  const activeRunToken = runToken;
+  setAdStatus('');
+  setAdInProgress(true);
+  crazySDK.gameplayStop(true);
   void crazySDK
     .requestRewardedAd({
       onAdStarted: () => {
@@ -496,8 +602,8 @@ btnDoubleCoinsAd.addEventListener('click', () => {
         audio.setPaused(true);
       },
       onAdFinished: () => {
-        audio.setExternalMute(false);
-        audio.setPaused(false);
+        restoreAudioAfterAd();
+        if (activeRunToken !== runToken) return;
         doubledCoinsThisRun = true;
         save = { ...save, credits: save.credits + lastRunCreditsEarned };
         writeSave(save);
@@ -508,14 +614,15 @@ btnDoubleCoinsAd.addEventListener('click', () => {
         renderUpgradeGrid();
         syncTitleBest();
       },
-      onAdError: () => {
-        audio.setExternalMute(false);
-        audio.setPaused(false);
+      onAdError: (_err, code) => {
+        restoreAudioAfterAd();
+        if (activeRunToken !== runToken) return;
+        doubleCoinsAdFailedThisRun = true;
+        setAdStatus(formatAdErrorMessage(code));
       },
     })
     .finally(() => {
-      adInProgress = false;
-      updateRewardedButtons();
+      setAdInProgress(false);
     });
 });
 
@@ -577,7 +684,7 @@ function updateHud(snap: SimSnapshot): void {
 
   element('combo-decay').style.width = `${(snap.comboTimer / COMBO_DURATION) * 100}%`;
   const missionKey = snap.missions
-    .map((m) => `${m.completed ? 1 : 0}:${Math.floor(m.progress)}`)
+    .map((m) => `${m.kind}:${m.target}:${m.completed ? 1 : 0}:${Math.floor(m.progress)}`)
     .join('|');
   if (missionHud.dataset.key !== missionKey) {
     missionHud.dataset.key = missionKey;
@@ -675,6 +782,10 @@ element('btn-resume').addEventListener('click', () => setPaused(false, true));
 element('btn-restart').addEventListener('click', startRace);
 
 window.addEventListener('keydown', (e) => {
+  if (adInProgress) {
+    e.preventDefault();
+    return;
+  }
   const phase = sim.getSnapshot().phase;
   if (e.code === 'Escape' || e.code === 'KeyP') {
     e.preventDefault();
@@ -729,7 +840,15 @@ syncTitleBest();
 (window as unknown as Record<string, unknown>).__NEON_DRIFT__ = {
   getSnapshot: () => structuredClone(sim.getSnapshot()),
   getSave: () => structuredClone(save),
-  getSdkStatus: () => ({ available: crazySDK.isAvailable(), gameplayActive: crazySDK.isGameplayActive() }),
+  getSdkStatus: () => ({
+    available: crazySDK.isAvailable(),
+    adsAvailable: crazySDK.areAdsAvailable(),
+    adCapability: crazySDK.getAdCapability(),
+    platformMuted: crazySDK.isPlatformMuted(),
+    gameplayActive: crazySDK.isGameplayActive(),
+    gameplayReportedActive: crazySDK.isGameplayReportedActive(),
+    adInProgress,
+  }),
   stageDemoView: (mode: 'curve' | 'jump' | 'laser') => {
     sim.stageDemoView(mode);
     setTutorialStep(3);

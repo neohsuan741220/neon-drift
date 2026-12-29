@@ -786,7 +786,9 @@ export class NeonDriftSim {
     if (this.waveCount >= 3 && this.normalWavesSinceRamp >= 3) {
       this.normalWavesSinceRamp = 0;
       for (const lane of otherLanes) {
-        this.spawnTrafficCar(lane, spawnZ - 8);
+        // Stationary roadblock cars stay aligned 34 m past the wide ramp so normal-speed
+        // launches fly cleanly over them (OVERFLY!) instead of jumping over empty asphalt.
+        this.spawnTrafficCar(lane, spawnZ - 8, 0, 'cybertruck');
       }
       // 2-lane wide neon launch ramp spanning openLane and an adjacent blocked lane
       const adjLane = openLane < 3 ? openLane + 1 : openLane - 1;
@@ -855,24 +857,32 @@ export class NeonDriftSim {
     }
   }
 
-  private spawnTrafficCar(lane: number, z: number): void {
+  private spawnTrafficCar(
+    lane: number,
+    z: number,
+    speedOverride?: number,
+    archetypeOverride?: TrafficArchetype,
+  ): void {
     const archetypes: readonly TrafficArchetype[] = ['coupe', 'cybertruck', 'interceptor'];
-    const archetype = this.zoneIndex === 1 && this.rng.next() < 0.6 ? 'cybertruck' : this.rng.pick(archetypes);
+    const archetype =
+      archetypeOverride ??
+      (this.zoneIndex === 1 && this.rng.next() < 0.6 ? 'cybertruck' : this.rng.pick(archetypes));
     const width = archetype === 'cybertruck' ? 2.1 : 1.85;
     const length = archetype === 'cybertruck' ? 4.7 : archetype === 'interceptor' ? 4.3 : 4.0;
-    const speed =
+    const baseSpeed =
       archetype === 'interceptor'
         ? this.rng.range(40, 50)
         : archetype === 'cybertruck'
           ? this.rng.range(26, 35)
           : this.rng.range(32, 42);
+    const finalSpeed = speedOverride !== undefined ? speedOverride : baseSpeed + (this.zoneIndex === 2 ? 8 : 0);
 
     this.traffic.push({
       id: this.nextEntityId++,
       lane,
       x: LANE_CENTERS[lane],
       z,
-      speed: speed + (this.zoneIndex === 2 ? 8 : 0),
+      speed: finalSpeed,
       width,
       length,
       archetype,
@@ -963,6 +973,19 @@ export class NeonDriftSim {
   private updateTraffic(dt: number, _dz: number): void {
     const p = this.player;
     const survivors: TrafficCar[] = [];
+
+    // Prevent moving traffic from rear-ending or clipping through slower/stationary roadblock cars in the same lane
+    for (const car of this.traffic) {
+      if (car.smashed || car.speed <= 0) continue;
+      for (const other of this.traffic) {
+        if (other === car || other.smashed || other.lane !== car.lane) continue;
+        // other is ahead of car in world space when other.z < car.z
+        const gap = car.z - other.z;
+        if (gap > 0 && gap < 10 && car.speed > other.speed) {
+          car.speed = other.speed;
+        }
+      }
+    }
 
     for (const car of this.traffic) {
       if (car.smashed) continue;

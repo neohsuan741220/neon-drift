@@ -175,6 +175,7 @@
             <button id="btn-revive-ad" class="reward-btn revive-btn hidden" type="button">1× FREE REVIVE (AD)</button>
             <button id="btn-double-coins-ad" class="reward-btn coins-btn hidden" type="button">2× RUN COINS (AD)</button>
           </div>
+          <p id="ad-status-msg" class="ad-status-msg hidden" role="status" aria-live="polite"></p>
 
           <div id="garage-missions" class="garage-missions"></div>
           <div id="car-grid" class="car-grid"></div>
@@ -184,6 +185,14 @@
             <button id="btn-race-again" class="cta-btn small" type="button">RACE AGAIN</button>
             <button id="btn-garage-title" class="icon-btn" type="button">TITLE</button>
           </div>
+        </div>
+      </div>
+
+      <!-- Full-screen input lock while an ad request is pending -->
+      <div id="ad-blocking-overlay" class="ad-blocking-overlay hidden" role="alertdialog" aria-modal="true" aria-label="Loading advertisement">
+        <div class="ad-blocking-card">
+          <div class="ad-spinner" aria-hidden="true"></div>
+          <span>LOADING AD…</span>
         </div>
       </div>
     </div>
